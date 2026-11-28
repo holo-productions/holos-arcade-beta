@@ -32170,9 +32170,10 @@ body.duel-music-on #rcBubble{bottom:64px}
       return true;
     });
   }
-  function closeRoomHost(mid){
+  /* HUB-CLOSE-ROOM-BOTH-SIDES-2026-11-28 (Holo 2026-11-28 13:32 "Both sides"): closeRoom is open to BOTH players — the old host-only closeRoomHost is gone. Waiting: either player may decline (rules: waiting→declined has no uid restriction). Playing: either player may set status 'left' (R3: the playing→left clause has no turn restriction — the old comment claiming the 'left' write only lands on the host's turn predates R3). Same tap-twice confirm, same notice to the other player, same "ends it for both players" behavior. Rules are NOT changed here. */
+  function closeRoom(mid){
     var me = myUid(); if(!me) return Promise.resolve(false);
-    var m = matchesCache()[mid]; if(!m || !isRoomHost(m, me)) return Promise.resolve(false);
+    var m = matchesCache()[mid]; if(!m || (m.aUid !== me && m.bUid !== me)) return Promise.resolve(false);
     if(m.status !== 'waiting' && m.status !== 'playing'){ toast('That match already ended — nothing to close.'); return Promise.resolve(false); }
     if(!closeArmed[mid]){
       closeArmed[mid] = true;
@@ -32199,11 +32200,12 @@ body.duel-music-on #rcBubble{bottom:64px}
     }
     /* Playing: end it cleanly (status 'left' — the same path as Reset
        match, so the other player sees it ended, not a broken room).
-       Per the live rules the 'left' write only lands on the host's
-       turn (the move branch); otherwise the PATCH is denied and the
-       room stays open until the turn comes back. */
+       Per R3 rules either player may set 'left' on a playing match
+       (no turn restriction on the playing→left clause), so a guest
+       close lands too. If the PATCH is ever denied, the room stays
+       open and the toast below says so. */
     return api('PATCH', '/turnMatches/' + encodeURIComponent(mid), { status:'left', updatedAt:Date.now() }).then(function(r){
-      if(r === null){ toast('Closing works on your turn — the room stays open until then.'); return false; }
+      if(r === null){ toast('Closing did not save — try again in a moment.'); return false; }
       try { if(m.roomCode && registry[m.roomCode]){ registry[m.roomCode].ended = true; saveRegistry(); } } catch(e){}
       myName().then(function(myN){
         sendNotice(opp.uid, { type:'turn', title:gameTitle(m.game) + ' room closed', body:myN + ' closed your ' + gameTitle(m.game) + ' room — the match ended.', link:'game:' + m.game, fromName:myN, fromUid:me });
@@ -32218,6 +32220,12 @@ body.duel-music-on #rcBubble{bottom:64px}
     if(!m || !isRoomHost(m, me)) return '';
     if(m.status !== 'waiting' && m.status !== 'playing') return '';
     return '<button type="button" class="btn btn-dark" data-rs-toggle="' + esc(mid) + '">Room settings</button>';
+  }
+  function closeRoomButtonHtml(mid, m, me){
+    if(!m || !me) return '';
+    if(m.aUid !== me && m.bUid !== me) return '';
+    if(m.status !== 'waiting' && m.status !== 'playing') return '';
+    return '<button type="button" class="btn btn-dark rs-danger" data-room-close-page="' + esc(mid) + '">Close room</button>';
   }
   function roomSettingsPanelHtml(mid, m, me){
     if(!m || !isRoomHost(m, me)) return '';
@@ -32299,7 +32307,11 @@ body.duel-music-on #rcBubble{bottom:64px}
       });
     });
     root.querySelectorAll('[data-rs-close]').forEach(function(b){
-      b.addEventListener('click', function(){ closeRoomHost(b.getAttribute('data-rs-close')); });
+      b.addEventListener('click', function(){ closeRoom(b.getAttribute('data-rs-close')); });
+    });
+    root.querySelectorAll('[data-room-close-page]').forEach(function(b){
+      if(b.__closeBound) return; b.__closeBound = true;
+      b.addEventListener('click', function(){ closeRoom(b.getAttribute('data-room-close-page')); });
     });
     /* HUB-BOWLING-2026-11-27: the [data-rs-nudge] / [data-rs-nudge-later] wiring is gone with the Nudge (E18b) — there is no Nudge button or prompt left to wire. */
   }
@@ -32339,8 +32351,21 @@ body.duel-music-on #rcBubble{bottom:64px}
     if(wrap.querySelector('[data-rs-toggle]')) return;
     var acts = wrap.querySelector('.turn-actions');
     if(!acts) return;
+    /* Visible Close room on the room page, for BOTH players (host and
+       guest) — the settings-panel button was host-only and buried.
+       Guarded by [data-room-close-page]: guests have no [data-rs-toggle]
+       to trip the early return above, so inject can run again on the
+       same DOM, and the button must not duplicate. */
+    if(!wrap.querySelector('[data-room-close-page]')){
+      var closeBtn = closeRoomButtonHtml(mid, m, me);
+      if(closeBtn){
+        var ctmp = document.createElement('div');
+        ctmp.innerHTML = closeBtn;
+        while(ctmp.firstChild) acts.appendChild(ctmp.firstChild);
+      }
+    }
     var btn = roomSettingsButtonHtml(mid, m, me);
-    if(!btn) return;
+    if(!btn){ bindRoomSettings(root); return; }
     var tmp = document.createElement('div');
     tmp.innerHTML = btn + '<span class="rs-timer" data-rs-timer-line="' + esc(mid) + '" hidden></span>';
     while(tmp.firstChild) acts.appendChild(tmp.firstChild);
@@ -32371,7 +32396,7 @@ body.duel-music-on #rcBubble{bottom:64px}
     buttonHtml:roomSettingsButtonHtml, panelHtml:roomSettingsPanelHtml,
     inject:injectRoomSettings, bind:bindRoomSettings, startTimer:startRoomTimer,
     tick:roomTimerTick, saveName:saveRoomName, saveTimer:saveRoomTimer,
-    changeGame:changeRoomGame, closeRoom:closeRoomHost, /* HUB-BOWLING-2026-11-27: sendNudge is gone with the Nudge (E18b). */
+    changeGame:changeRoomGame, closeRoom:closeRoom, /* HUB-BOWLING-2026-11-27: sendNudge is gone with the Nudge (E18b). */
     openInTurnView:openInTurnView
   };
 
