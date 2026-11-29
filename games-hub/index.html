@@ -30152,6 +30152,9 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
    lists. Usernames only, never emails. */
 #turnPlay{margin:14px 0;padding:14px;border:2px solid var(--violet);border-radius:14px;background:linear-gradient(180deg,#241a3d,#171040)}
 #turnPlay[hidden]{display:none!important}
+/* ROOM-SETTINGS-BOWLING-2026-11-29: the room bar sits above the game panes, inside .player-body, so the Room settings + Close room controls stay visible for any game — #turnPlay lives inside #pane-tic-tac-toe and is hidden whenever another game's pane is showing. The bar only renders for a non-TTT open match (TTT rooms already show the same controls inside #turnPlay). */
+#roomBar{margin:8px 0 10px}
+#roomBar[hidden]{display:none!important}
 /* DUEL-MUSIC-2026-11-26 (Holo 2026-11-26 18:31-18:33): floating pop-up mini player for duel rooms — Spotify embed only (Phase 1). MUSIC-MINIMIZE-2026-11-27: since 11:59 it is a pop-up panel (bottom-left, 420px max, rounded), minimized to a 48px bar by default; it sits below the pop-up toasts (13000) and the DM/room-chat dock (12500) in z-order. The body gets bottom padding equal to the bar's live height while the bar is up, so the bottom of every view can scroll above it; the padding is cleared while a game is open (#player is fixed inset:0 with its own scroll, so it is unaffected). */
 /* MUSIC-MINIMIZE-2026-11-27 (Holo 11:59 "Maybe pop up panel for Spotify"): the music section is a floating pop-up panel, Gmail-style like the DM chat boxes — narrow, rounded, bottom-left — instead of a full-width strip across the bottom. Bottom-right is the chat/notifications corner (#chatDock, #rcBubble, #notifyPopups all live there at right:16px), so the panel anchors bottom-left where nothing else is docked. Minimized it is just the 48px bar row; expanded it is the panel above it, up to ~372px tall. */
 #duelMusicBar{position:fixed;left:12px;bottom:12px;width:min(420px,calc(100vw - 24px));z-index:12000;background:linear-gradient(180deg,#171040,#0e0828 75%);border:2px solid var(--violet);border-radius:16px;box-shadow:0 8px 28px rgba(0,0,0,.55);color:#fff;overflow:hidden}
@@ -31458,6 +31461,8 @@ body.duel-music-on #rcBubble{bottom:64px}
     });
     /* ROOM-NAMES-SETTINGS-2026-11-27: host-only room settings button + panel, injected into the open match view (the rooms module owns the UI; see roomSettings). */
     try { if(window.holoRooms && window.holoRooms.roomSettings) window.holoRooms.roomSettings.inject(root); } catch(e){}
+    /* ROOM-SETTINGS-BOWLING: mirror the same controls into #roomBar above the game panes, so they stay visible in a Bowling / Monster Match / Battleship / Pool / RPS game view (see syncRoomBar). */
+    try { if(window.holoRooms && window.holoRooms.roomSettings && window.holoRooms.roomSettings.syncBar) window.holoRooms.roomSettings.syncBar(); } catch(e){}
   }
   function turnMidFor(uid){
     var me = myUid(); if(!me) return null;
@@ -32378,11 +32383,16 @@ body.duel-music-on #rcBubble{bottom:64px}
       return true;
     });
   }
+  /* ROOM-SETTINGS-BOWLING: display names for the room panel + change-game toast. The rooms module's gameTitle() only knows Pool/RPS (everything else reads 'Tic Tac Toe') — that shared function also drives the Rooms page grouping, which is a separate follow-on and stays untouched here. The turn module already exposes the correct names as window.holoTurn.gameName (TURN_GAMES), so use that with a gameTitle fallback. */
+  function roomGameName(slug){
+    try { if(window.holoTurn && typeof window.holoTurn.gameName === 'function'){ var n = window.holoTurn.gameName(slug); if(n && n !== slug) return n; } } catch(e){}
+    return gameTitle(slug);
+  }
   function changeRoomGame(mid, gameSlug, mmMode, mmDiff){
     var me = myUid(); if(!me) return Promise.resolve(false);
     var m = matchesCache()[mid]; if(!m || !isRoomHost(m, me)) return Promise.resolve(false);
     if(m.status !== 'waiting'){ toast('The game is locked once the match starts.'); return Promise.resolve(false); }
-    var games = ['tic-tac-toe', '8-ball-pool', 'rock-paper-scissors', 'monster-match'];
+    var games = ['tic-tac-toe', '8-ball-pool', 'rock-paper-scissors', 'monster-match', 'bowling', 'battleship'];
     if(games.indexOf(gameSlug) === -1) return Promise.resolve(false);
     if(gameSlug === m.game && gameSlug !== 'monster-match'){ toast('That is already the game for this room.'); return Promise.resolve(false); }
     if(gameSlug === 'monster-match' && m.game === 'monster-match'){
@@ -32390,7 +32400,7 @@ body.duel-music-on #rcBubble{bottom:64px}
       if(st.mode === (mmMode || 'same-board') && st.difficulty === (mmDiff || 'medium')){ toast('That is already the game for this room.'); return Promise.resolve(false); }
     }
     var opp = (m.aUid === me) ? { uid:m.bUid, name:m.bName } : { uid:m.aUid, name:m.aName };
-    var gName = gameTitle(gameSlug);
+    var gName = roomGameName(gameSlug);
     /* Decline the old match first (waiting -> declined is allowed for
        either player), then create a fresh match with the new game. The
        old match drops off the active list as 'declined' — it is never
@@ -32408,6 +32418,7 @@ body.duel-music-on #rcBubble{bottom:64px}
       } else {
         var opts = { roomName:carry.roomName, turnTimerMin:carry.turnTimerMin };
         if(gameSlug === 'monster-match'){ opts.mode = mmMode || 'same-board'; opts.difficulty = mmDiff || 'medium'; }
+        if(gameSlug === 'bowling'){ opts.mode = (m.state && m.state.mode) || 'alternate-frames'; opts.difficulty = (m.state && m.state.difficulty) || 'normal'; }
         if(window.holoTurn && window.holoTurn.challenge){ window.holoTurn.challenge(opp.uid, opp.name, gameSlug, opts); }
       }
       toast('Game changed to ' + gName + ' — a fresh challenge was sent.');
@@ -32487,8 +32498,8 @@ body.duel-music-on #rcBubble{bottom:64px}
       '<p class="rs-note">Plain text, 30 characters max. A 1v1 room shows the opponent\u2019s name unless you rename it.</p></div>';
     if(!locked){
       h += '<label>Game<select data-rs-game="' + esc(mid) + '" aria-label="Game">' +
-        ['tic-tac-toe', '8-ball-pool', 'rock-paper-scissors', 'monster-match'].map(function(g){
-          return '<option value="' + g + '"' + (m.game === g ? ' selected' : '') + '>' + esc(gameTitle(g)) + '</option>';
+        ['tic-tac-toe', '8-ball-pool', 'rock-paper-scissors', 'monster-match', 'bowling', 'battleship'].map(function(g){
+          return '<option value="' + g + '"' + (m.game === g ? ' selected' : '') + '>' + esc(roomGameName(g)) + '</option>';
         }).join('') + '</select></label>' +
         '<div class="rs-row" data-rs-mm-row="' + esc(mid) + '"' + (m.game === 'monster-match' ? '' : ' hidden') + '>' +
         '<label>Monster Match mode<select data-rs-mm-mode="' + esc(mid) + '" aria-label="Monster Match mode">' +
@@ -32565,16 +32576,17 @@ body.duel-music-on #rcBubble{bottom:64px}
     var m = matchesCache()[mid]; if(!m) return;
     var me = myUid(); if(!me) return;
     var st = turnTimerState(m, now);
-    var line = document.querySelector('[data-rs-timer-line="' + mid + '"]');
+    /* ROOM-SETTINGS-BOWLING: update EVERY timer line for the match, not just the first — a non-TTT room has one hidden inside #turnPlay (TTT pane) and one visible in #roomBar, and querySelector would only ever reach the hidden one. */
+    var lines = document.querySelectorAll('[data-rs-timer-line="' + mid + '"]');
     if(st.off){
-      if(line){ line.hidden = true; line.textContent = ''; }
+      lines.forEach(function(line){ line.hidden = true; line.textContent = ''; });
       return;
     }
     var turnName = (m.turn === me) ? 'you' : ((m.turn === m.aUid) ? m.aName : m.bName);
-    if(line){
+    lines.forEach(function(line){
       line.hidden = false;
       line.textContent = turnTimerText(st, turnName);
-    }
+    });
     /* HUB-BOWLING-2026-11-27 (Holo 2026-11-27 22:23): the turn timer only counts down now — when it lapses the line reads 'Time is up' and nothing is sent. The nudge prompt (and its DM) is gone; the top-nav 'Your turn' indicator + Rooms already show whose turn it is. */
   }
   function startRoomTimer(){
@@ -32627,8 +32639,61 @@ body.duel-music-on #rcBubble{bottom:64px}
     bindRoomSettings(root);
     startRoomTimer();
   }
+  /* ROOM-SETTINGS-BOWLING (Holo 2026-11-29 08:26 "room settings don't work" — Bowling room): the Room settings button + panel + Close room button live in #turnPlay, which lives inside #pane-tic-tac-toe — so in a Bowling (or Monster Match / Battleship / Pool / RPS) game view they exist in the DOM but sit in a hidden pane. This mirrors them into #roomBar, a bar above the game panes inside .player-body, where they stay visible for any game. It only renders for a NON-TTT open match — TTT rooms already show the same controls inside #turnPlay, and duplicating them would put two Room settings buttons on the page. Called from bindOpen on every turn-view render (same hook as injectRoomSettings), so it follows openMid + status changes; a signature guard keeps it from re-rendering (and closing an open panel, or wiping a half-typed room name) on the 20s match poll. Guest rooms show only the Close room button (settings stay host-only — separate product decision). */
+  var _roomBarSig = '';
+  function syncRoomBar(){
+    var body = document.querySelector('#player .player-body');
+    if(!body) return;
+    var mid = null;
+    try { mid = (window.holoTurn && typeof window.holoTurn.openMatch === 'function') ? window.holoTurn.openMatch() : null; } catch(e){}
+    var m = mid ? matchesCache()[mid] : null;
+    var me = myUid();
+    var bar = document.getElementById('roomBar');
+    if(!mid || !m || !me || m.game === 'tic-tac-toe'){
+      if(bar) bar.hidden = true;
+      _roomBarSig = '';
+      return;
+    }
+    var sig = [mid, m.game, m.status, (m.name || ''), roomTimerMin(m), isRoomHost(m, me) ? 'host' : 'guest'].join('|');
+    if(bar && !bar.hidden && sig === _roomBarSig){
+      /* E7a: the guard only skips the re-render — a panel-open request still
+         applies. Without this, a Settings-pill tap on an already-open room
+         (same signature, bar already rendered) leaves the bar panel shut:
+         openSettingsMid sits unconsumed and the open restore below never
+         runs. Applying the restore here only ever un-hides the panel, so
+         it cannot close an open panel or wipe a half-typed room name. */
+      var p0 = bar.querySelector('[data-rs-panel="' + mid + '"]');
+      if(p0 && (settingsOpen[mid] || openSettingsMid === mid)){ p0.hidden = false; settingsOpen[mid] = true; }
+      if(openSettingsMid === mid) openSettingsMid = null;
+      return;
+    }
+    if(!bar){
+      bar = document.createElement('div');
+      bar.id = 'roomBar';
+      var firstPane = body.querySelector('.game-pane');
+      if(firstPane) body.insertBefore(bar, firstPane);
+      else body.appendChild(bar);
+    }
+    var closeBtn = closeRoomButtonHtml(mid, m, me);
+    var btn = roomSettingsButtonHtml(mid, m, me);
+    var panel = roomSettingsPanelHtml(mid, m, me);
+    if(!closeBtn && !btn && !panel){ bar.hidden = true; _roomBarSig = ''; return; }
+    _roomBarSig = sig;
+    bar.innerHTML = '<div class="turn-actions">' + closeBtn + btn + (btn ? '<span class="rs-timer" data-rs-timer-line="' + esc(mid) + '" hidden></span>' : '') + '</div>' + panel;
+    bindRoomSettings(bar);
+    var p = bar.querySelector('[data-rs-panel="' + mid + '"]');
+    if(p && (settingsOpen[mid] || openSettingsMid === mid)){ p.hidden = false; settingsOpen[mid] = true; }
+    if(openSettingsMid === mid) openSettingsMid = null;
+    startRoomTimer();
+    bar.hidden = false;
+  }
   function openInTurnView(mid){
     openSettingsMid = mid;
+    var _om = matchesCache()[mid];
+    if(_om && _om.game && _om.game !== 'tic-tac-toe' && _om.game !== '8-ball-pool' && window.holoRooms && typeof window.holoRooms.openMatch === 'function'){
+      window.holoRooms.openMatch(mid);
+      return;
+    }
     if(window.holoTurn && window.holoTurn.open){ window.holoTurn.open(mid); }
     try { location.hash = '#game/tic-tac-toe'; } catch(e){}
     setTimeout(function(){
@@ -32640,7 +32705,7 @@ body.duel-music-on #rcBubble{bottom:64px}
     cleanName:cleanRoomName, displayName:roomDisplayName, subName:roomSubName,
     isHost:isRoomHost, timerMin:roomTimerMin, timerState:turnTimerState,
     buttonHtml:roomSettingsButtonHtml, panelHtml:roomSettingsPanelHtml,
-    inject:injectRoomSettings, bind:bindRoomSettings, startTimer:startRoomTimer,
+    inject:injectRoomSettings, bind:bindRoomSettings, startTimer:startRoomTimer, syncBar:syncRoomBar,
     tick:roomTimerTick, saveName:saveRoomName, saveTimer:saveRoomTimer,
     changeGame:changeRoomGame, closeRoom:closeRoom, /* HUB-BOWLING-2026-11-27: sendNudge is gone with the Nudge (E18b). */
     openInTurnView:openInTurnView
