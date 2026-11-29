@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head>
+<!-- HUB-SOLO-FIX-2026-11-29 -->
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
@@ -9688,17 +9689,16 @@ setTimeout(function(){
        links (#game/<slug>) and practice opens, all of which funnel
        through here. */
     if(window.holoAge18 && window.holoAge18.isAdultSlug(name) && !window.holoAge18.adultGamesVisible()){ try { window.holoAge18.showBlocked(); } catch(e){} window.__holoHubStart = false; /* HUBSTART-2026-11-27: a blocked start never loads a frame — drop any menu-START flag so a later direct start stays flag-free. */ return; }
-    /* START-POPUP-FIX-2026-11-27 (Holo 11:38, repaired 2026-11-27): solo is always separate from rooms. The turn module hides the solo frame while a match is open (syncTttSolo), so a solo open that leaves the match view open loads the solo game invisibly behind the match board — the pop-up "hasn't completed" from her side. A solo open therefore closes the open match VIEW for this game first (the match itself is untouched: it stays in the matches list and re-opens from "Your matches" / Rooms). Only a match for THIS game is closed; other games' matches are never touched. REPAIR: the original comment claimed a match deep-link never passes through openGame — wrong. Every in-hub match open navigates by hash (#game/<slug>), and the hash funnels through openBySlug -> card click -> openGame, so the close above also fired on match opens and the room board never rendered (openMatch null, 0 cells). A match open is now exempt: each match-open flow stamps window.__spMatchOpenMid with the match id BEFORE navigating (holoTurn.open / openSoon, the #game/<slug>?match=<mid> hash watcher, handIntoMM, handIntoPool, the "Your turn" button, challenge/rematch creation, the match-view Open button). openGame consumes the flag on EVERY call — it exempts only when the flag names the match that is currently open for THIS game, and clears it either way, so a later solo tap is never misread as a match open (a flag whose match open never reached openGame for this game, e.g. handIntoPool where the turn module never holds the Pool match, dies here instead of lingering). holoTurn.open(null) and closePlayer clear it too, so a stale flag can never leak into a later solo open. */
+    /* START-POPUP-FIX-2026-11-27 (Holo 11:38, repaired 2026-11-27): solo is always separate from rooms. The turn module hides the solo frame while a match is open (syncTttSolo), so a solo open that leaves the match view open loads the solo game invisibly behind the match board — the pop-up "hasn't completed" from her side. A solo open therefore closes the open match VIEW first (the match itself is untouched: it stays in the matches list and re-opens from "Your matches" / Rooms) — for ANY game, not only this one (SOLO-FIX-2026-11-29: the old same-game restriction left a cross-game room open while a solo game loaded invisibly behind it). REPAIR: the original comment claimed a match deep-link never passes through openGame — wrong. Every in-hub match open navigates by hash (#game/<slug>), and the hash funnels through openBySlug -> card click -> openGame, so the close above also fired on match opens and the room board never rendered (openMatch null, 0 cells). A match open is now exempt: each match-open flow stamps window.__spMatchOpenMid with the match id BEFORE navigating (holoTurn.open / openSoon, the #game/<slug>?match=<mid> hash watcher, handIntoMM, handIntoPool, the "Your turn" button, challenge/rematch creation, the match-view Open button). openGame consumes the flag on EVERY call — it exempts only when the flag names the match that is currently open for THIS game, and clears it either way, so a later solo tap is never misread as a match open (a flag whose match open never reached openGame for this game, e.g. handIntoPool where the turn module never holds the Pool match, dies here instead of lingering). holoTurn.open(null) and closePlayer clear it too, so a stale flag can never leak into a later solo open. closePlayer also closes the open room view (openMid) itself (SOLO-FIX-2026-11-29). */
     try {
       var __spFlagMid = window.__spMatchOpenMid || null;
       window.__spMatchOpenMid = null; /* START-POPUP-FIX-2026-11-27: consume the match-open flag on read — one match open only, never a later solo tap. */
       if(window.holoTurn && typeof window.holoTurn.openMatch === 'function' && typeof window.holoTurn.open === 'function' && typeof window.holoTurn.matches === 'function'){
         var __spOpenMid = window.holoTurn.openMatch();
-        if(__spOpenMid){
-          var __spMs = window.holoTurn.matches() || {};
-          var __spM = __spMs[__spOpenMid];
-          if(__spM && __spM.game === name && __spFlagMid !== __spOpenMid){ window.holoTurn.open(null); }
-        }
+        /* SOLO-FIX-2026-11-29: record whether THIS open is a genuine match entry — the flag names the match that is currently open. The start menu reads this entry marker (not the flag, which openGame consumes above) to decide whether "Continue duel" is the pre-selected mode. The marker is recomputed on EVERY openGame call, and a solo START clears it (flag null, or naming another match), so a stale flag can never make a later solo tap look like a match entry. */
+        try { window.__spDuelEntryMid = (__spFlagMid && __spOpenMid && __spFlagMid === __spOpenMid) ? __spOpenMid : null; } catch(e){}
+        /* SOLO-FIX-2026-11-29 (Holo 2026-11-29 solo TTT/Bowling opens the MamaBear rooms): a solo open closes the open match VIEW for ANY game, not only this one. The old same-game check left a cross-game room (e.g. a Bowling room) open while a solo game loaded invisibly behind it — syncTttSolo hides the solo frame while ANY match is open. The match itself is untouched: it stays in /turnMatches and re-opens from Rooms. A genuine match entry is still exempt: the flag names the match that is currently open. */
+        if(__spOpenMid && __spFlagMid !== __spOpenMid){ window.holoTurn.open(null); }
       }
       /* HUB-FAVOURITES-SOLO-FIX-2026-11-27 (Holo 23:24): a solo open is every open that is NOT a stamped match open. __spMatchOpenMid is ONLY ever stamped by match-open flows (holoTurn.open/openSoon, challenge/rematch creation, the match-view Open button, the "Your turn" button, handIntoMM/Pool/Battleship/Bowling, Inbox links, the #game/<slug>?match=<mid> hash watcher) — never by a solo flow. When the flag is null, or names a known match of ANOTHER game, this open is solo for THIS game: clear this game's stored room-resume keys so its boot lands on a fresh solo game, and stamp the solo intent (window.__holoSoloStart) so lazyFrame appends solo=1. The ?match= hash check is the second gate for a typed TTT deep link, whose flag may already have been consumed. A stamped match open clears both solo flags instead, so a cancelled pop-up can never leak a solo intent into a later room open. */
       var __favMatchOpen = !!__spFlagMid;
@@ -9719,6 +9719,7 @@ setTimeout(function(){
           /* __holoSoloReload is slug-scoped: a stale flag from ANOTHER game's menu open must not reload this game's frame (it would wipe a solo game in progress). A flag for this game survives — it was set when the menu opened and cleared the keys there. */
           if(window.__holoSoloReload && window.__holoSoloReload !== name) window.__holoSoloReload = false;
           try { if(holoClearSoloResume(name)) window.__holoSoloReload = name; } catch(e){}
+          try { if(name === 'bowling' && window.holoTurn && typeof window.holoTurn.clearBowlingHandIn === 'function') window.holoTurn.clearBowlingHandIn(); } catch(e){} /* SOLO-FIX-2026-11-29 (Fix E9): a solo openGame drops any stale Bowling hand-in — see E9a. */
           /* Monster Match has no stored key — its boot auto-opens a WAITING challenge addressed to me (mmBootCheck). If one exists, the already-loaded frame must reload with solo=1 or it lands in the room; the reload is harmless today (the file does not read solo=1 yet) and is what makes the one-line game-file follow-on work. */
           if(name === 'monster-match'){
             try {
@@ -10248,6 +10249,7 @@ setTimeout(function(){
     if(currentGame && stoppers[currentGame]) stoppers[currentGame]();
     currentGame = null;
     try { window.__spMatchOpenMid = null; } catch(e){} /* START-POPUP-FIX-2026-11-27: leaving the game drops any stamped match-open flag, so it can never leak into a later solo open. */
+    try { if(window.holoTurn && typeof window.holoTurn.open === 'function') window.holoTurn.open(null); } catch(e){} /* SOLO-FIX-2026-11-29: leaving the game also closes the open room VIEW (openMid) — the START-POPUP-FIX comment already claimed this happened, but closePlayer only cleared the flag, so a left-open room (e.g. the Bowling room) survived into the next solo open and sat on top of its board. The match itself is untouched in /turnMatches and re-opens from Rooms. */
     /* GAME-START-POPUP-2026-11-27: the start menu lives inside the player now — hide it too, so a later open always re-renders it fresh (the werewolf Continue watcher reads the menu's hidden state). */
     var _gm = document.getElementById('gameMenu'); if(_gm) _gm.hidden = true;
     renderSidePanels(null); /* SIDE-PANELS-2026-11-25: clear the side writing */
@@ -25398,16 +25400,17 @@ function renderTesterAuth(){
     try { if(gmStart) gmStart.textContent = 'START'; } catch(e){}
     if(gmPractice) gmPractice.hidden = !GM_PRACTICE[currentSlug];
     var _duel = gmOpenDuel();
-    if(_duel) cur = 'duel-open';
+    /* SOLO-FIX-2026-11-29: "Continue duel" is pre-selected only on a genuine match entry — the entry marker (window.__spDuelEntryMid, set by openGame when the match-open flag names the open match, or by challenge() when a new duel is created) names this duel. A merely-open duel — left over from an earlier action, or behind a stale flag — is still LISTED, but the stored mode (Solo) is pre-selected. The flag itself is not the test: openGame consumes it before the menu renders in the challenge flow, and a stale flag can name an open match on a plain solo tap. */
+    if(_duel && window.__spDuelEntryMid && window.__spDuelEntryMid === _duel.mid) cur = 'duel-open';
     gmModeRow.innerHTML = '';
     if(_duel){
       (function(){
         var b = document.createElement('button');
-        b.type = 'button'; b.className = 'gm-diff-btn active';
+        b.type = 'button'; b.className = 'gm-diff-btn' + (cur === 'duel-open' ? ' active' : ''); /* SOLO-FIX-2026-11-29: the button used to be hardcoded active whenever a duel was open — with the pre-select fixed, its state must follow cur, or START would read it as the active mode and enter the duel even when Solo is pre-selected. */
         var _lb = document.createElement('span'); _lb.textContent = 'Continue duel'; b.appendChild(_lb);
         var _sm = document.createElement('small'); _sm.textContent = 'vs ' + _duel.opp + ' — ' + _duel.line; b.appendChild(_sm);
         b.setAttribute('data-gm-mode', 'duel-open');
-        b.setAttribute('aria-pressed', 'true');
+        b.setAttribute('aria-pressed', cur === 'duel-open' ? 'true' : 'false');
         b.addEventListener('click', function(){
           /* A duel is real play — Practice does not apply here. Turn it off so the duel does not open under a practice banner. */
           gmModeChanged = false;
@@ -25776,6 +25779,8 @@ function renderTesterAuth(){
     currentSlug = slug; currentBtn = btn || document.querySelector('[data-game="' + slug + '"]');
     /* HUB-FAVOURITES-SOLO-FIX-2026-11-27: clear this game's stored room-resume keys NOW, when the start menu opens — not only at START (see openGame). A frame that boots in a process holding a stale localStorage snapshot can otherwise resume the room even though the hub cleared the keys at START (observed: a Pool frame born ~300ms after the START-time clear still saw the old keys under load). Clearing at menu-open gives the clear seconds to propagate before any frame boots. A menu open never needs the room keys: rooms open via Rooms / "Your turn" / Inbox, and a duel started from this menu re-saves the keys itself when the match is created. Exiting the menu without START leaves the room itself untouched in /turnMatches + the hub index. */
     try { if(slug && window.holoClearSoloResume && window.holoClearSoloResume(slug)) window.__holoSoloReload = slug; } catch(e){}
+    try { window.__spMatchOpenMid = null; } catch(e){} /* SOLO-FIX-2026-11-29 (Fix C+): a menu open drops any stamped match-open flag — a "Your turn" tap / Rooms-tile tap stamps it with NO following openGame (the hash alone does not open the game), so it can sit stale and exempt the room at a later solo START. A genuine duel entry via this menu re-stamps the flag itself at START; entries via openGame already consumed it there. */
+    try { if(slug === 'bowling' && window.holoTurn && typeof window.holoTurn.clearBowlingHandIn === 'function') window.holoTurn.clearBowlingHandIn(); } catch(e){} /* SOLO-FIX-2026-11-29 (Fix E9): a menu open drops any stale Bowling hand-in — the ready handshake would otherwise re-deliver the handed-in duel to a freshly booted solo frame. A genuine duel entry via this menu re-arms the hand-in itself at START. */
     if(slug) window.__holoSoloStart = true;
     lastFocus = document.activeElement;
     /* GAME-START-POPUP-2026-11-27: the menu lives inside the gameplay box now — make sure the player is showing first (card taps reach here with the player hidden; showPlayerFor also switches the pane and fills the side panels). */
@@ -30635,6 +30640,7 @@ body.duel-music-on #rcBubble{bottom:64px}
             });
             matches[mid] = match; openMid = mid; render();
             try { window.__spMatchOpenMid = mid; } catch(e){} /* START-POPUP-FIX-2026-11-27: a fresh rematch opens by hash — stamp the match-open flag before navigating. */
+            try { window.__spDuelEntryMid = mid; } catch(e){} /* SOLO-FIX-2026-11-29: a fresh rematch is a genuine duel entry — record it so the start menu pre-selects "Continue duel" when it flips (the flip re-renders with no openGame in between). */
             toast('Rematch started! ' + (name || friendName(uid)) + ' goes first.');
             try { location.hash = '#game/' + gSlug; } catch(e){}
             return mid;
@@ -30649,6 +30655,7 @@ body.duel-music-on #rcBubble{bottom:64px}
           sendNotice(uid, { type:'turn-invite', title: gName + ' challenge!', body: inviteBody, link:'game:' + gSlug + '?match=' + mid, fromName:myN, fromUid:me }); /* NOTIFY-POPUP-2026-11-25: sender rides on the notice (pool challenges already did this) so the duel pop-up + Inbox sender header name the challenger instead of "Holo's Arcade". */
           matches[mid] = match; openMid = mid; render();
           try { window.__spMatchOpenMid = mid; } catch(e){} /* START-POPUP-FIX-2026-11-27: a fresh challenge opens by hash — stamp the match-open flag before navigating. */
+          try { window.__spDuelEntryMid = mid; } catch(e){} /* SOLO-FIX-2026-11-29: a fresh challenge is a genuine duel entry — record it so the start menu pre-selects "Continue duel" (the menu opens right after, via openGame, which also records it). */
           toast('Challenge sent to ' + (name || friendName(uid)) + '!');
           try { location.hash = '#game/' + gSlug; } catch(e){}
           return mid;
@@ -31397,6 +31404,10 @@ body.duel-music-on #rcBubble{bottom:64px}
   }
   /* HUB-BOWLING-2026-11-27: hand a Bowling match into the game frame by postMessage (the game listens for 'holo-bowling-match' and joins via bwJoinMatch). Posted once: the load event or the 2s fallback, whichever lands first — plus a re-send on the game's 'holo-bowling-ready' (the Pool H3 lesson: bwBoot posts ready on every frame reload, so a re-send after a reload is safe). A match open sets __holoDirectStart so the hub pop-up is skipped and the game opens straight to the duel board (plan §5). The hub POSTs the row itself (challenge / rematch) — the game has no holo-bowling-challenge handler; the game file's bwChallenge is rematch-only in v1 (its in-game Rematch button). The hash alone does NOT open the game (the Battleship game-open fix): stamp __holoDirectStart and click the Bowling card, funneling through openGame -> startNow. */
   var bwHand = { mid:null, sent:false, bound:false, poll:null };
+  /* SOLO-FIX-2026-11-29 (Fix E9): drop a stale Bowling hand-in. A solo open must not let an earlier duel hand-in re-deliver the duel to a freshly booted solo frame — the ready handshake re-sends bwHand.mid on every frame reload, and bwBoot posts mid:null at boot, so the stale-mid guard never fires. A genuine duel entry re-arms the hand-in itself (handIntoBowling / the duel-continue START). */
+  function clearBowlingHandIn(){
+    try { bwHand.mid = null; bwHand.sent = false; if(bwHand.poll){ clearInterval(bwHand.poll); bwHand.poll = null; } } catch(e){}
+  }
   function bwHandPost(){
     var fr = document.getElementById('bowlingFrame');
     if(!fr || !fr.contentWindow) return false;
@@ -31458,6 +31469,7 @@ body.duel-music-on #rcBubble{bottom:64px}
         if(!e || !e.data || e.data.type !== 'holo-bowling-ready' || e.data.game !== 'bowling') return;
         /* A late ready post must not re-hand a match the game has already superseded (a rematch created after this hand-in). If the game reports a mid that differs from the handed-in match, the hand-in is stale — skip it. (At boot the game posts mid:null, so this guard only fires when the game already holds a different match.) */
         try { if(e.data.mid && bwHand.mid && e.data.mid !== bwHand.mid) { bwHand.sent = true; return; } } catch(err){}
+        try { if(bwHand.mid && openMid !== bwHand.mid) { bwHand.sent = true; return; } } catch(err){} /* SOLO-FIX-2026-11-29 (Fix E9): only re-send a hand-in for the match that is currently open — a stale hand-in (a duel left for a solo start) must never re-deliver the duel to a freshly booted solo frame. A genuine duel entry always has openMid naming the handed-in match (handIntoBowling sets it). */
         /* HUB-BOWLING-2026-11-27 (re-hand reliability, run-4 C11): a ready post with mid:null means the game just (re)booted and holds no match yet — an earlier post (the 2s fallback) may have been lost into the reload, so clear 'sent' and re-send the hand-in. Without this, a frame reload at exactly the wrong moment strands the game on its stored match (bwBoot restores BW_LS_MATCH) instead of the handed-in one. */
         try { if(!e.data.mid) bwHand.sent = false; } catch(err){}
         bwHandSend();
@@ -31640,7 +31652,7 @@ body.duel-music-on #rcBubble{bottom:64px}
   setInterval(function(){ injectFriendCardButtons(); }, 5000);
   setTimeout(function(){ buildUI(); loadMatches(); injectFriendCardButtons(); }, 2500);
   window.addEventListener('hashchange', function(){ try { if((location.hash || '').indexOf('#game/tic-tac-toe') !== -1){ var pm = pendingMatchFromHash(); if(pm){ pendingOpenMid = pm; try { window.__spMatchOpenMid = pm; } catch(e){} /* START-POPUP-FIX-2026-11-27: a typed #game/<slug>?match=<mid> link is a match open — stamp the flag before its data lands. */ } loadMatches(); } } catch(e){} });
-  window.holoTurn = { challenge:challenge, refresh:loadMatches, matches:function(){ return matches; }, turnGames:function(){ return TURN_GAMES.slice(); }, myTurnCount:myTurnCount, statusText:statusText, gameName:turnGameName, me:function(){ return myUid(); }, isMuted:function(mid){ return !!muted[mid]; }, block:function(mid){ blockOpponent(mid); }, open:function(mid){ openMid = mid; try { window.__spMatchOpenMid = mid || null; } catch(e){} /* START-POPUP-FIX-2026-11-27: opening a match (or closing it with null) stamps / clears the match-open flag, so the hash navigation that follows is recognised as a match open by openGame. */ render(); }, openSoon:function(mid){ pendingOpenMid = mid; try { window.__spMatchOpenMid = mid || null; } catch(e){} /* START-POPUP-FIX-2026-11-27: an Inbox game: link opens its match — stamp the flag even while the match data is still loading; the flag waits until openGame consumes it (loadMatches deliberately does NOT re-stamp). */ if(matches[mid] && !muted[mid]){ openMid = mid; render(); } else if(mid && !matches[mid]){ /* HUB-BATTLESHIP-2026-11-27: an Inbox game: link to a match the hub has never seen — the game file created it and never wrote the hub's index. Fetch and adopt it if it is a Battleship match involving me, so the link opens instead of landing on an empty match view. */ bsAdoptMatch(mid); } }, accept:accept, openMatch:function(){ return openMid; }, handIntoMM:handIntoMM, handIntoBattleship:handIntoBattleship, handIntoBowling:handIntoBowling }; /* HUB-BATTLESHIP-2026-11-27 */ /* HUB-BOWLING-2026-11-27 */
+  window.holoTurn = { challenge:challenge, refresh:loadMatches, matches:function(){ return matches; }, turnGames:function(){ return TURN_GAMES.slice(); }, myTurnCount:myTurnCount, statusText:statusText, gameName:turnGameName, me:function(){ return myUid(); }, isMuted:function(mid){ return !!muted[mid]; }, block:function(mid){ blockOpponent(mid); }, open:function(mid){ openMid = mid; try { window.__spMatchOpenMid = mid || null; } catch(e){} /* START-POPUP-FIX-2026-11-27: opening a match (or closing it with null) stamps / clears the match-open flag, so the hash navigation that follows is recognised as a match open by openGame. */ render(); }, openSoon:function(mid){ pendingOpenMid = mid; try { window.__spMatchOpenMid = mid || null; } catch(e){} /* START-POPUP-FIX-2026-11-27: an Inbox game: link opens its match — stamp the flag even while the match data is still loading; the flag waits until openGame consumes it (loadMatches deliberately does NOT re-stamp). */ if(matches[mid] && !muted[mid]){ openMid = mid; render(); } else if(mid && !matches[mid]){ /* HUB-BATTLESHIP-2026-11-27: an Inbox game: link to a match the hub has never seen — the game file created it and never wrote the hub's index. Fetch and adopt it if it is a Battleship match involving me, so the link opens instead of landing on an empty match view. */ bsAdoptMatch(mid); } }, accept:accept, openMatch:function(){ return openMid; }, handIntoMM:handIntoMM, handIntoBattleship:handIntoBattleship, handIntoBowling:handIntoBowling, clearBowlingHandIn:clearBowlingHandIn }; /* HUB-BATTLESHIP-2026-11-27 */ /* HUB-BOWLING-2026-11-27 */
 })();
 </script>
 
@@ -32053,6 +32065,9 @@ body.duel-music-on #rcBubble{bottom:64px}
   function gameTitle(slug){
     if(slug === '8-ball-pool') return '8-Ball Pool';
     if(slug === 'rock-paper-scissors') return 'Rock Paper Scissors';
+    if(slug === 'bowling') return 'Bowling'; /* SOLO-FIX-2026-11-29: Bowling matches rendered as "Tic Tac Toe vs MamaBear" — the Bowling flood looked like TTT rooms. */
+    if(slug === 'battleship') return 'Battleship';
+    if(slug === 'monster-match') return 'Monster Match';
     return 'Tic Tac Toe';
   }
   function matchesCache(){
