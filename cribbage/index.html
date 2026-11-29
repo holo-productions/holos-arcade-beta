@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
   <head>
+<!-- CRIBBAGE-POPUP-2026-11-29 -->
     <meta charset="utf-8" />
 <!-- GATE-GUARD-2026-11-24 -->
 <script src="../shared/gate-guard.js"></script>
@@ -280,6 +281,8 @@
       .diff-group { display:inline-flex; border:1px solid var(--line); border-radius:10px; overflow:hidden; }
       .diff-btn { font:inherit; font-weight:600; border:0; background:var(--panel); color:var(--muted); padding:8px 12px; min-height:40px; cursor:pointer; }
       .diff-btn.active { background:var(--felt); color:#fff; }
+      /* CB-POPUP-2026-11-29: in hubstart mode the settings live ONLY in the hub pop-up — hide the game's own difficulty buttons + Practice button (the pop-up's difficulty row + Practice toggle replace them). Standalone visits keep them. */
+      .cb-hubstart .diff-group, .cb-hubstart #practiceBtn { display:none !important; }
       .hud { display:flex; flex-wrap:wrap; gap:6px 18px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:9px 14px; font-size:13.5px; color:var(--muted); margin-bottom:12px; }
       .hud b { color:var(--ink); }
 
@@ -875,6 +878,10 @@ a{color:var(--ha-cyan)}
     <script>
     "use strict";
     /* ---------- Stats (localStorage bests) ---------- */
+    /* CB-POPUP-2026-11-29: pop-up style (Holo 2026-11-29 11:43). The hub pop-up is the start menu: on ?hubstart=1 (menu START) the game opens straight into the board — Cribbage has no start menu of its own to skip — and the in-game settings hide (E1), because settings live ONLY in the pop-up. Standalone visits (no hubstart) keep the full top row. */
+    var cbHubstart = false;
+    try { var _cbQ = new URLSearchParams(window.location.search); cbHubstart = (_cbQ.get("hubstart") === "1" || _cbQ.get("solo") === "1"); } catch(e){}
+    if(cbHubstart){ try { document.documentElement.classList.add("cb-hubstart"); } catch(e){} }
     var LS_STATS="cribbage_stats_v1", LS_TUT="cribbage_tut_seen", LS_DIFF="cribbage_diff";
     var stats = {games:0, wins:0, skunks:0, bestHand:0, fastest:0};
     try { var sv=JSON.parse(localStorage.getItem(LS_STATS)||"null"); if(sv) stats=Object.assign(stats,sv); } catch(e){}
@@ -886,7 +893,7 @@ a{color:var(--ha-cyan)}
     /* ---------- State ---------- */
     var S=null;
     function other(w){ return w==="you"?"ai":"you"; }
-    function nameOf(w){ return w==="you"?"You":"AI"; }
+    function nameOf(w){ if(w==="you") return "You"; return (typeof cbOppShortName === "function" ? cbOppShortName() : "AI"); } /* CRIBBAGE-DUEL: opponent name in a duel */
     var practiceMode=false;
     function freshState(){
       return { scores:{you:0,ai:0}, prev:{you:0,ai:0}, dealer:(Math.random()<0.5?"you":"ai"),
@@ -927,7 +934,7 @@ a{color:var(--ha-cyan)}
       els.pegYou.style.left=pct(S.scores.you); els.pegAi.style.left=pct(S.scores.ai);
       els.pegYouBack.style.left=pct(S.prev.you); els.pegAiBack.style.left=pct(S.prev.ai);
       els.boardHand.textContent="Hand #"+Math.max(1,S.handNo);
-      els.dealerLine.textContent="Dealer: "+(S.dealer==="you"?"You — the crib is yours":"AI — the crib is the AI's")+" · Non-dealer pegs first";
+      els.dealerLine.textContent="Dealer: "+(S.dealer==="you"?"You — the crib is yours":((typeof cbOppShortName === "function" ? cbOppShortName() : "AI")+" — the crib is theirs"))+" · Non-dealer pegs first"; /* CRIBBAGE-DUEL: opponent name in a duel */
       els.aiDealerChip.hidden = S.dealer!=="ai"; els.youDealerChip.hidden = S.dealer!=="you";
     }
     function renderHands(){
@@ -943,7 +950,7 @@ a{color:var(--ha-cyan)}
         var b = cardEl(c, {button:true, extra: inPeg ? (playable?" playable":" dim") : ""});
         if(S.phase==="discard" && S.sel.indexOf(idx)>=0) b.classList.add("selected");
         if(S.phase==="discard"){ b.addEventListener("click", function(){ toggleSelect(idx); }); }
-        else if(inPeg){ b.disabled = !playable; b.addEventListener("click", function(){ if(playable) pegPlay("you", idx); }); }
+        else if(inPeg){ b.disabled = !playable; b.addEventListener("click", function(){ if(!playable) return; b.disabled = true; if(typeof cbSetMove === "function") cbSetMove(c); pegPlay("you", idx); if(typeof cbAfterLocalMove === "function") cbAfterLocalMove("played " + cardName(c)); }); } /* CRIBBAGE-DUEL: a peg play posts the move (the disable stops a double-tap double-post) */
         els.youHand.appendChild(b);
       });
       els.aiLabel.classList.toggle("active", S.phase==="peg"&&S.turn==="ai");
@@ -969,8 +976,8 @@ a{color:var(--ha-cyan)}
       var showGo = S.phase==="peg" && S.turn==="you" && !S.busy && S.youPeg.length>0 && !canPlay(S.youPeg, S.total);
       els.btnGo.hidden = !showGo;
       els.btnNextHand.hidden = !(S.phase==="between");
-      if(S.phase==="discard") els.actPrompt.textContent = S.dealer==="you" ? "Your crib this hand — tap 2 cards to throw." : "AI's crib this hand — tap 2 cards to throw.";
-      else if(S.phase==="peg") els.actPrompt.textContent = S.turn==="you" ? (canPlay(S.youPeg,S.total)?"Your turn — tap a card to play it.":"You can't play without passing 31.") : "AI is thinking…";
+      if(S.phase==="discard") els.actPrompt.textContent = S.dealer==="you" ? "Your crib this hand — tap 2 cards to throw." : ((typeof cbOppShortName === "function" ? cbOppShortName() : "AI")+"'s crib this hand — tap 2 cards to throw."); /* CRIBBAGE-DUEL: opponent name in a duel */
+      else if(S.phase==="peg") els.actPrompt.textContent = S.turn==="you" ? (canPlay(S.youPeg,S.total)?"Your turn — tap a card to play it.":"You can't play without passing 31.") : ((typeof cbOppShortName === "function" ? cbOppShortName() : "AI")+" is thinking…"); /* CRIBBAGE-DUEL: opponent name in a duel */
       else els.actPrompt.textContent = "";
     }
     /* ---------- Practice hints ---------- */
@@ -1060,6 +1067,7 @@ a{color:var(--ha-cyan)}
       return v;
     }
     function aiDiscard(){
+      if(typeof cbIsFriend === "function" && cbIsFriend()) return; /* CRIBBAGE-DUEL: the opponent discards by post, never by AI */
       var hand=S.ai.slice(), best=null;
       combos([0,1,2,3,4,5],2).forEach(function(pair){
         var thrown=[hand[pair[0]],hand[pair[1]]];
@@ -1120,6 +1128,7 @@ a{color:var(--ha-cyan)}
       say("Back to a real match — first to 121. Good luck!");
     }
     function startHand(){
+      if(typeof cbIsFriend === "function" && cbIsFriend()){ if(typeof cbNextHand === "function") cbNextHand(); return; } /* CRIBBAGE-DUEL: Next hand in a duel is the new dealer's deal + post */
       S.handNo++; S.phase="discard"; S.sel=[]; S.crib=[]; S.starter=null;
       S.seq=[]; S.pile=[]; S.total=0; S.turn=null; S.lastToPlay=null; S.busy=false;
       S.deck=buildDeck();
@@ -1137,6 +1146,7 @@ a{color:var(--ha-cyan)}
       render();
     }
     function confirmDiscard(){
+      if(typeof cbIsFriend === "function" && cbIsFriend()){ if(typeof cbPostDiscard === "function") cbPostDiscard(); return; } /* CRIBBAGE-DUEL: discards post to the match instead of cutting locally */
       if(S.sel.length!==2) return;
       var thrown = S.sel.slice().sort(function(a,b){return b-a;}).map(function(i){ return S.you.splice(i,1)[0]; });
       S.crib = S.crib.concat(thrown);
@@ -1155,7 +1165,7 @@ a{color:var(--ha-cyan)}
       coach("💡 Pegging: make 15s and 31s, pair the AI's card, and complete runs — in any order, like 4-6-5.");
       if(S.turn==="ai") scheduleAi();
     }
-    function scheduleAi(){ S.busy=true; render(); setTimeout(function(){ S.busy=false; if(S.phase==="peg"&&S.turn==="ai") aiTurn(); render(); }, 850); }
+    function scheduleAi(){ if(typeof cbIsFriend === "function" && cbIsFriend()) return; /* CRIBBAGE-DUEL: no AI turn in a duel — the opponent's move arrives by poll */ S.busy=true; render(); setTimeout(function(){ S.busy=false; if(S.phase==="peg"&&S.turn==="ai") aiTurn(); render(); }, 850); }
 
     function pegPlay(who, idx){
       var hand=pegHand(who), card=hand.splice(idx,1)[0];
@@ -1191,6 +1201,7 @@ a{color:var(--ha-cyan)}
       if(nextLeader==="ai") scheduleAi();
     }
     function aiTurn(){
+      if(typeof cbIsFriend === "function" && cbIsFriend()) return; /* CRIBBAGE-DUEL: the opponent's turn arrives by poll, never by AI */
       if(S.phase!=="peg"||S.turn!=="ai") return;
       var idx=aiPickIndex();
       if(idx<0){
@@ -1203,9 +1214,10 @@ a{color:var(--ha-cyan)}
     }
     function humanGo(){
       say("You say “Go”.");
-      if(canPlay(S.aiPeg,S.total)){ S.turn="ai"; scheduleAi(); render(); return; }
-      if(addScore(S.lastToPlay,1,"Go — last card")) { render(); return; }
+      if(canPlay(S.aiPeg,S.total)){ S.turn="ai"; scheduleAi(); render(); if(typeof cbAfterLocalMove === "function") cbAfterLocalMove("said Go"); return; } /* CRIBBAGE-DUEL: a Go posts the move */
+      if(addScore(S.lastToPlay,1,"Go — last card")) { render(); if(typeof cbAfterLocalMove === "function") cbAfterLocalMove("said Go"); return; } /* CRIBBAGE-DUEL: a Go posts the move (a win posts via gameOver instead) */
       segmentReset(other(S.lastToPlay));
+      if(typeof cbAfterLocalMove === "function") cbAfterLocalMove("said Go"); /* CRIBBAGE-DUEL: a Go posts the move (if the hand ended, the count posts after it) */
     }
 
     /* ---------- Counting (show) ---------- */
@@ -1234,8 +1246,8 @@ a{color:var(--ha-cyan)}
             coach(""); els.practicePanel.hidden=false; render(); return;
           }
           S.phase="between"; S.dealer=other(S.dealer);
-          say("Hand #"+S.handNo+" counted. "+(S.dealer==="you"?"Your deal next.":"AI deals next."));
-          coach(""); render(); return;
+          say("Hand #"+S.handNo+" counted. "+(S.dealer==="you"?"Your deal next.":((typeof cbOppShortName === "function" ? cbOppShortName() : "AI")+" deals next.")));
+          coach(""); render(); if(typeof cbOnCountDone === "function") cbOnCountDone(); return; /* CRIBBAGE-DUEL: the count posts the scores + next dealer */
         }
         var st=steps[i++];
         var res=scoreHand(st.hand, S.starter, st.crib);
@@ -1249,9 +1261,10 @@ a{color:var(--ha-cyan)}
         res.lines.forEach(function(l){ var li=document.createElement("li"); li.textContent=l; ul.appendChild(li); });
         div.appendChild(ul);
         els.countSteps.appendChild(div);
-        if(!S.practice && st.who==="you" && res.pts>stats.bestHand){ stats.bestHand=res.pts; saveStats(); renderHud(); }
+        if(!S.practice && !(typeof cbIsFriend === "function" && cbIsFriend()) && st.who==="you" && res.pts>stats.bestHand){ stats.bestHand=res.pts; saveStats(); renderHud(); } /* CRIBBAGE-DUEL: a duel never touches the solo records */
         var ended = addScore(st.who, res.pts, st.title+" counts "+res.pts);
         render();
+        if(typeof cbOnCountStep === "function") cbOnCountStep(st, res); /* CRIBBAGE-DUEL: accumulate the count step for the count post */
         if(!ended) setTimeout(next, 1500);
       })();
     }
@@ -1261,9 +1274,11 @@ a{color:var(--ha-cyan)}
       S.phase="over"; S.winner=winner;
       var loser=other(winner), ls=S.scores[loser];
       var skunk = ls<=90, dbl = ls<=60;
+      if(!(typeof cbIsFriend === "function" && cbIsFriend())){ /* CRIBBAGE-DUEL: a duel never touches the solo records */
       stats.games++;
       if(winner==="you"){ stats.wins++; if(skunk) stats.skunks++; if(!stats.fastest||S.handNo<stats.fastest) stats.fastest=S.handNo; }
       saveStats(); renderHud();
+      }
       els.resultPanel.hidden=false;
       els.resultTitle.textContent = winner==="you" ? "🏆 You win the match!" : "🤖 AI wins the match";
       els.resultBig.textContent = "You "+S.scores.you+" — "+S.scores.ai+" AI · "+S.handNo+" hands";
@@ -1275,6 +1290,7 @@ a{color:var(--ha-cyan)}
       say(els.resultTitle.textContent+" Final: You "+S.scores.you+" — AI "+S.scores.ai+".");
       coach(""); log("Match over: You "+S.scores.you+" — AI "+S.scores.ai+(skunk?" (skunk)":"")+(dbl?" (double skunk)":""));
       render();
+      if(typeof cbOnGameOver === "function") cbOnGameOver(winner); /* CRIBBAGE-DUEL: a duel win posts status 'won' */
     }
 
     /* ---------- Controls ---------- */
@@ -1385,7 +1401,8 @@ a{color:var(--ha-cyan)}
 
     /* ---------- Init ---------- */
     renderHud();
-    newMatch();
+    /* CB-POPUP-2026-11-29: the hub Practice toggle loads the frame with ?practice=1 — boot straight into a practice round instead of dealing a real match first and letting the practice guard click Practice after load (that double-dealt). window.__holoPractice is set synchronously by the HOLO-PRACTICE guard from the URL. A later postMessage practice-on still works through the guard's own click (it no-ops here: practice is already on, so its isActive check skips). A stored duel still wins: cbBoot runs after Init and joins it. */
+    if(window.__holoPractice){ startPractice(); } else { newMatch(); }
     // One-time, non-blocking hint only — the tutorial itself is opt-in via the How to play button.
     var seenTut=false; try { seenTut=!!localStorage.getItem(LS_TUT); } catch(e){}
     if(!seenTut && tutHint) tutHint.hidden=false;
@@ -1407,5 +1424,627 @@ a{color:var(--ha-cyan)}
   start.addEventListener('click',function(){if(p.parentNode)p.parentNode.removeChild(p);});
 }catch(e){}})();
 </script>
+<script>
+"use strict";
+/* CRIBBAGE-DUEL-2026-11-29 — turn-based Duel layer (Holo 2026-11-29 10:51).
+   Mirrors the Battleship bs* layer + the Bowling bw* join: same RTDB shapes
+   (turnMatches + notice), same fail-soft pattern (api -> null on any failure;
+   callers toast, never claim success), same Pool pf* auth (the hub's FLAT
+   record {uid, idToken, refreshToken, email, exp} — NOT the Firebase-SDK
+   {user, token} shape; the Bowling bwFreshToken bug was exactly this, and
+   Battleship's bsAuth still reads the wrong shape — Cribbage uses Pool's).
+   Solo untouched: none of this runs unless cbFriend is true, which only the
+   match entry points below ever set. Hub part (TURN_GAMES entry,
+   handIntoCribbage, match view) + rules R4 (add 'cribbage' to the turnMatches
+   .validate state branch + game list, like Battleship) are separate — until
+   R4 publishes, duel creation / accept / moves are denied by the live rules.
+
+   TURN STRUCTURE (a "move" = each player action that changes state):
+   - The match is hub-created with state {phase:'deal', dealerUid:first,
+     handNo:0, difficulty}. FIRST = ACCEPTER (Pool/Bowling pattern): the
+     accepter deals the first hand, so the challenged player moves first.
+   - Accept is game-side (Battleship pattern): the accepter's client generates
+     the deck + deals 6 each + flips status to 'playing' (bUid may flip
+     waiting->playing). The accepter is the first dealer and discards first.
+   - Discard: BOTH players discard 2 into the crib (dealer first, then the
+     non-dealer). The non-dealer's discard cuts the starter (next deck card)
+     and his-heels scores at once; pegging then starts with the non-dealer
+     leading (the standard rule). Each discard is one POST.
+   - Pegging: each card play is a move (turn alternates); a "Go" is a move.
+     The existing advanceTurn/segmentReset logic resolves Go / 31 / last-card
+     scores locally, and the move POST carries the full resulting state.
+   - Counting: deterministic (scoreHand is pure). The player who played the
+     last pegging card runs the three counts (pone, dealer, crib) and POSTs
+     the scores + the count steps; the other client renders the posted steps
+     verbatim. Dealer swaps every hand; the next dealer taps Next hand to
+     deal (one POST). First to 121 wins; the winner POSTs status 'won'.
+   - Hidden hands: the full state (both hands) lives in RTDB; each client
+     renders only its own hand + card backs for the opponent (the Battleship
+     fleet pattern — the fleet must never render). The crib is hidden until
+     the count reveals it. Difficulty is locked to the match (challenger
+     picks in the pop-up, default Normal) and recorded in state; it has no
+     gameplay effect in a duel (both sides are human).
+   - Rematch goes through the hub (Rooms / match view) with firstUid
+     alternation — the in-game Rematch button is hidden in a duel. */
+var CB_GAME = "cribbage";
+var CB_POLL_MS = 4000;
+var CB_LS_MATCH = "cb_duel_match";
+var CB_AUTH_KEY = "holos-firebase-auth";
+var CB_RTDB = "https://holos-arcade-default-rtdb.firebaseio.com";
+var CB_API_KEY = "AIzaSyB14R-XM3k7Nab5kgizi3joOK_pI-uK9Ak";
+var cbFriend = false;
+var cbMatch = null;
+var cbMid = null;
+var cbContext = null;
+var cbPollTimer = null;
+var cbSeenMoves = -1;
+var cbSeenUpdated = -1;
+var cbBusy = false;
+var cbLiveName = {};
+var cbMatchList = {};
+var cbCountSteps = [];
+var cbMyNameCache = null;
+var cbLastCell = -1;
+
+function cbIsFriend(){ return !!cbFriend; }
+function cbAuth(){ try{ return JSON.parse(localStorage.getItem(CB_AUTH_KEY) || "null"); }catch(e){ return null; } }
+function cbUid(){ var a = cbAuth(); return a ? (a.uid || null) : null; }
+function cbMyName(){
+  if(cbMyNameCache) return cbMyNameCache;
+  if(cbMatch){ var me = cbUid(); if(me === cbMatch.aUid && cbMatch.aName) return cbMatch.aName; if(me === cbMatch.bUid && cbMatch.bName) return cbMatch.bName; }
+  return "A player";
+}
+function cbRefreshMyName(){
+  var me = cbUid(); if(!me) return;
+  cbApi("GET", "/users/" + encodeURIComponent(me)).then(function(u){
+    if(u && (u.username || u.name)){ cbMyNameCache = String(u.username || u.name); }
+  });
+}
+function cbOppUid(m){ var me = cbUid(); return (m && m.aUid === me) ? m.bUid : (m ? m.aUid : null); }
+function cbOppName(m){
+  var opp = cbOppUid(m);
+  if(opp && cbLiveName[opp]) return cbLiveName[opp];
+  if(!m) return "your opponent";
+  var me = cbUid();
+  return (m.aUid === me) ? (m.bName || "your opponent") : (m.aName || "your opponent");
+}
+function cbOppShortName(){ return cbOppName(cbMatch); }
+function cbRefreshLiveName(uid){
+  if(!uid) return;
+  cbApi("GET", "/users/" + encodeURIComponent(uid)).then(function(u){
+    if(u && (u.username || u.name)){ cbLiveName[uid] = String(u.username || u.name); cbRenderDuelChrome(); }
+  });
+}
+function cbIsMyTurn(){ return !!(cbFriend && cbMatch && cbMatch.status === "playing" && cbMatch.turn === cbUid()); }
+
+/* ---- auth + API (Pool pfAuth / pfFreshToken / pfApi — the FLAT record) ---- */
+function cbFreshToken(){
+  var a = cbAuth(); if(!a) return Promise.resolve(null);
+  if(a.exp && a.exp > Date.now() + 60000) return Promise.resolve(a.idToken);
+  if(!a.refreshToken) return Promise.resolve(null);
+  return fetch("https://securetoken.googleapis.com/v1/token?key=" + CB_API_KEY, {method:"POST", headers:{"Content-Type":"application/x-www-form-urlencoded"}, body:"grant_type=refresh_token&refresh_token=" + encodeURIComponent(a.refreshToken)})
+    .then(function(r){ return r.json(); })
+    .then(function(j){ if(j && j.id_token){ a.idToken = j.id_token; a.refreshToken = j.refresh_token || a.refreshToken; a.exp = Date.now() + ((parseInt(j.expires_in, 10) || 3600) * 1000); try{ localStorage.setItem(CB_AUTH_KEY, JSON.stringify(a)); }catch(e){} return a.idToken; } return null; })
+    .catch(function(){ return null; });
+}
+function cbApi(method, path, body){
+  return cbFreshToken().then(function(tok){
+    if(!tok) return null;
+    var opts = {method: method, headers: {"Content-Type":"application/json"}};
+    if(body !== undefined) opts.body = JSON.stringify(body);
+    return fetch(CB_RTDB + path + ".json?auth=" + encodeURIComponent(tok), opts)
+      .then(function(r){ return r.ok ? r.json().catch(function(){ return true; }) : null; })
+      .catch(function(){ return null; });
+  }).catch(function(){ return null; });
+}
+function cbToast(msg){ try{ say(msg); }catch(e){} }
+function cbNeedUpdate(){ cbToast("⚠️ That didn’t save — one more Arcade update is needed before this Duel will sync."); }
+function cbEsc(s){ return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+
+/* ---- serialize / apply ---- */
+function cbCard(c){ return c ? {r:c.r, suit:c.suit, val:c.val} : null; }
+function cbCards(arr){ return (arr || []).map(function(c){ return cbCard(c); }); }
+function cbSerialize(){
+  var me = cbUid(), opp = cbMatch ? cbOppUid(cbMatch) : (cbContext ? cbContext.uid : null);
+  var st = {
+    phase: S.phase, dealerUid: S.dealer === "you" ? me : opp, handNo: S.handNo,
+    scores: {}, prev: {}, deck: cbCards(S.deck),
+    hands: {}, peg: {}, crib: cbCards(S.crib), starter: cbCard(S.starter),
+    seq: cbCards(S.seq), pile: (S.pile || []).map(function(p){ return {card: cbCard(p.card), who: p.who === "you" ? me : opp}; }),
+    total: S.total, turnUid: S.turn ? (S.turn === "you" ? me : opp) : null,
+    lastToPlayUid: S.lastToPlay ? (S.lastToPlay === "you" ? me : opp) : null,
+    winnerUid: S.winner ? (S.winner === "you" ? me : opp) : null,
+    countSteps: cbCountSteps.slice(),
+    difficulty: (cbMatch && cbMatch.state && cbMatch.state.difficulty) || difficulty,
+    best: {}
+  };
+  st.scores[me] = S.scores.you; st.scores[opp] = S.scores.ai;
+  st.prev[me] = S.prev.you; st.prev[opp] = S.prev.ai;
+  st.hands[me] = cbCards(S.you); st.hands[opp] = cbCards(S.ai);
+  st.peg[me] = cbCards(S.youPeg); st.peg[opp] = cbCards(S.aiPeg);
+  st.best[me] = S.bestThisMatch.you; st.best[opp] = S.bestThisMatch.ai;
+  return st;
+}
+function cbApplyState(st){
+  if(!st || typeof st !== "object") return;
+  var me = cbUid(), opp = cbMatch ? cbOppUid(cbMatch) : (cbContext ? cbContext.uid : null);
+  function sideCards(map){ return (map && map[me]) ? map[me].slice() : []; }
+  function oppCards(map){ return (map && map[opp]) ? map[opp].slice() : []; }
+  S.scores = {you: (st.scores && st.scores[me]) || 0, ai: (st.scores && st.scores[opp]) || 0};
+  S.prev = {you: (st.prev && st.prev[me]) || 0, ai: (st.prev && st.prev[opp]) || 0};
+  S.dealer = st.dealerUid === me ? "you" : "ai";
+  S.handNo = st.handNo || 1; S.phase = st.phase || "discard";
+  S.deck = (st.deck || []).slice();
+  S.you = sideCards(st.hands); S.ai = oppCards(st.hands);
+  S.youPeg = sideCards(st.peg); S.aiPeg = oppCards(st.peg);
+  S.crib = (st.crib || []).slice(); S.starter = st.starter || null;
+  S.seq = (st.seq || []).slice();
+  S.pile = (st.pile || []).map(function(p){ return {card: p.card, who: p.who === me ? "you" : "ai"}; });
+  S.total = st.total || 0;
+  S.turn = st.turnUid ? (st.turnUid === me ? "you" : "ai") : null;
+  S.lastToPlay = st.lastToPlayUid ? (st.lastToPlayUid === me ? "you" : "ai") : null;
+  S.winner = st.winnerUid ? (st.winnerUid === me ? "you" : "ai") : null;
+  S.sel = []; S.busy = false; S.practice = false;
+  S.bestThisMatch = {you: (st.best && st.best[me]) || 0, ai: (st.best && st.best[opp]) || 0};
+  cbCountSteps = (st.countSteps || []).slice();
+  if(st.difficulty) difficulty = st.difficulty;
+  if((S.phase === "between" || S.phase === "over") && cbCountSteps.length) cbRenderCountSteps();
+  else { try{ els.countPanel.hidden = true; }catch(e){} }
+  render();
+  cbRenderDuelChrome();
+}
+function cbRenderCountSteps(){
+  try{
+    els.countPanel.hidden = false;
+    els.countSteps.innerHTML = "";
+    var me = cbUid();
+    cbCountSteps.forEach(function(step){
+      var div = document.createElement("div"); div.className = "count-step";
+      var cardsHtml = document.createElement("div"); cardsHtml.className = "cs-cards";
+      (step.cards || []).forEach(function(c){ cardsHtml.appendChild(cardEl(c, {mini:true})); });
+      if(step.starter) cardsHtml.appendChild(cardEl(step.starter, {mini:true, starter:true}));
+      var title = step.crib ? ("The crib (" + (step.who === me ? "You" : cbOppName(cbMatch)) + ")") : (step.who === me ? "Your hand" : cbOppName(cbMatch) + " hand");
+      div.innerHTML = '<div class="cs-head"><b>' + cbEsc(title) + '</b><span class="cs-pts">+' + step.pts + '</span></div>';
+      div.appendChild(cardsHtml);
+      var ul = document.createElement("ul");
+      (step.lines || []).forEach(function(l){ var li = document.createElement("li"); li.textContent = l; ul.appendChild(li); });
+      div.appendChild(ul);
+      els.countSteps.appendChild(div);
+    });
+  }catch(e){}
+}
+function cbNormalizeState(m){
+  if(!m.state || typeof m.state !== "object") m.state = {};
+  if(!m.state.phase) m.state.phase = "deal";
+  if(!m.state.dealerUid) m.state.dealerUid = m.turn || m.bUid;
+  if(!m.state.handNo) m.state.handNo = 0;
+  if(!m.state.difficulty) m.state.difficulty = "normal";
+}
+
+/* ---- publish ---- */
+function cbBasePatch(){
+  var me = cbUid(), now = Date.now();
+  return {
+    state: cbSerialize(),
+    turn: S.turn ? (S.turn === "you" ? me : cbOppUid(cbMatch)) : (cbMatch ? cbMatch.turn : me),
+    status: "playing", winner: cbMatch ? (cbMatch.winner || null) : null,
+    lastMoveAt: now, lastMoveBy: me, lastMoveCell: cbLastCell,
+    history: ((cbMatch.history || []).slice(-19)), moves: (cbMatch.moves || 0) + 1, updatedAt: now
+  };
+}
+function cbApplyPatchLocally(patch){
+  cbMatch.state = patch.state; cbMatch.turn = patch.turn; cbMatch.status = patch.status;
+  cbMatch.winner = patch.winner; cbMatch.lastMoveAt = patch.lastMoveAt; cbMatch.lastMoveBy = patch.lastMoveBy;
+  cbMatch.lastMoveCell = patch.lastMoveCell; cbMatch.history = patch.history; cbMatch.moves = patch.moves;
+  cbMatch.updatedAt = patch.updatedAt;
+  cbSeenMoves = patch.moves; cbSeenUpdated = patch.updatedAt;
+  cbMatchList[cbMid] = cbMatch;
+}
+function cbPublish(patch, verb){
+  if(!cbMatch || !cbMid || cbBusy) return Promise.resolve(false);
+  if(verb) patch.history.push(verb);
+  cbBusy = true;
+  function attempt(n){
+    return cbApi("PATCH", "/turnMatches/" + encodeURIComponent(cbMid), patch).then(function(out){
+      if(out){ cbBusy = false; cbApplyPatchLocally(patch); return true; }
+      if(n > 1) return attempt(n - 1);
+      cbBusy = false; cbNeedUpdate(); return false;
+    }).catch(function(){ if(n > 1) return attempt(n - 1); cbBusy = false; cbNeedUpdate(); return false; });
+  }
+  return attempt(3);
+}
+function cbSetMove(card){ if(card){ cbLastCell = card.r; } }
+function cbAfterLocalMove(verb){
+  if(!cbFriend || !cbMatch || !cbMid) return;
+  if(cbMatch.status !== "playing") return;
+  if(S.phase === "over") return; // win posts via gameOver
+  // NOTE (2026-11-29 fix): the final peg card (or a Go that ends the hand) sets
+  // S.phase to "count" AND S.turn to null BEFORE this runs. The old guard
+  // skipped the post for phase "count", so the opponent only learned the last
+  // card when the count finished ~4.5s later — and if the mover closed the tab
+  // mid-count the match stuck in phase "peg" forever. Post the "count" state
+  // now (turn falls back to cbMatch.turn = the mover, which is who is counting);
+  // the count-done hook posts the final "between" state after it.
+  if(!S.turn && S.phase !== "count") return;
+  var patch = cbBasePatch();
+  cbPublish(patch, verb || "played");
+}
+function cbOnCountStep(st, res){
+  if(!cbFriend) return;
+  var me = cbUid(), opp = cbOppUid(cbMatch);
+  cbCountSteps.push({who: st.who === "you" ? me : opp, crib: !!st.crib, cards: cbCards(st.hand), starter: cbCard(S.starter), pts: res.pts, lines: res.lines.slice()});
+}
+function cbOnCountDone(){
+  if(!cbFriend || !cbMatch || !cbMid) return;
+  if(S.phase !== "between") return; // a count win posts via gameOver instead
+  S.turn = S.dealer; // the next dealer acts next (they deal the next hand)
+  var patch = cbBasePatch();
+  cbPublish(patch, "counted hand #" + S.handNo);
+  render(); cbRenderDuelChrome();
+}
+function cbOnGameOver(winner){
+  if(!cbFriend || !cbMatch || !cbMid) return;
+  var me = cbUid();
+  var patch = cbBasePatch();
+  patch.status = "won";
+  patch.winner = winner === "you" ? me : cbOppUid(cbMatch);
+  cbPublish(patch, (winner === "you" ? "You win" : cbOppName(cbMatch) + " wins") + " — " + S.scores.you + "–" + S.scores.ai);
+  cbRenderDuelChrome();
+}
+
+/* ---- deal / discard ---- */
+function cbDealLocal(){
+  var st = freshState();
+  S = st; S.practice = false;
+  S.dealer = "you";
+  S.handNo = (cbMatch && cbMatch.state && cbMatch.state.handNo ? cbMatch.state.handNo : 0) + 1;
+  S.phase = "discard"; S.sel = []; S.crib = []; S.starter = null;
+  S.seq = []; S.pile = []; S.total = 0; S.turn = "you"; S.lastToPlay = null; S.busy = false;
+  S.deck = buildDeck();
+  S.you = S.deck.splice(0,6); S.ai = S.deck.splice(0,6);
+  S.youPeg = []; S.aiPeg = [];
+  cbCountSteps = [];
+  try{ els.countPanel.hidden = true; els.countSteps.innerHTML = ""; els.resultPanel.hidden = true; els.practicePanel.hidden = true; }catch(e){}
+  log("Hand #" + S.handNo + " — you deal. Pick 2 cards for the crib.");
+  say("Hand #" + S.handNo + " — pick 2 cards for the crib.");
+  coach("💡 It's YOUR crib: throw pairs, 5s, or cards that add to 15 — they score for you later.");
+  render();
+}
+function cbAccept(){
+  var me = cbUid();
+  if(!me || !cbMatch || cbMatch.status !== "waiting" || cbMatch.bUid !== me) return Promise.resolve(false);
+  if(cbBusy) return Promise.resolve(false);
+  cbDealLocal(); // I am the accepter AND the first dealer: generate the deck + deal.
+  var now = Date.now();
+  var patch = { state: cbSerialize(), status: "playing", turn: me, updatedAt: now,
+    lastMoveAt: now, lastMoveBy: me, lastMoveCell: -1,
+    history: ((cbMatch.history || []).slice(-19)).concat(["accepted — dealt hand #1"]),
+    moves: (cbMatch.moves || 0) + 1 };
+  cbBusy = true;
+  return cbApi("PATCH", "/turnMatches/" + encodeURIComponent(cbMid), patch).then(function(out){
+    cbBusy = false;
+    if(!out){ cbNeedUpdate(); return false; }
+    cbApplyPatchLocally(patch);
+    cbStartPoll();
+    say("Your deal — pick 2 cards for the crib.");
+    render(); cbRenderDuelChrome();
+    return true;
+  }).catch(function(){ cbBusy = false; cbNeedUpdate(); return false; });
+}
+function cbPostDiscard(){
+  if(!cbFriend || !cbMatch || !cbMid) return;
+  if(S.phase !== "discard") return;
+  if(S.sel.length !== 2) return;
+  var thrown = S.sel.slice().sort(function(a,b){ return b - a; }).map(function(i){ return S.you.splice(i,1)[0]; });
+  S.crib = S.crib.concat(thrown);
+  S.sel = [];
+  var verb = "sent 2 cards to the crib";
+  if(S.dealer === "you"){
+    S.turn = "ai"; // my discard is in — the opponent discards next.
+    cbLastCell = -1;
+    var patch = cbBasePatch();
+    cbPublish(patch, verb);
+    say("Crib set — waiting for " + cbOppName(cbMatch) + " to throw 2.");
+    render(); cbRenderDuelChrome();
+  } else {
+    // I am the non-dealer: my discard completes the crib — cut the starter, check his heels, and I lead the pegging.
+    S.starter = S.deck.pop();
+    S.youPeg = S.you.slice(); S.aiPeg = S.ai.slice();
+    S.phase = "peg"; S.turn = "you"; S.busy = false;
+    log("Crib set. Starter cut: " + cardName(S.starter) + ".");
+    render();
+    if(S.starter.r === 11){
+      say("Starter is a Jack — his heels! Dealer pegs 2.");
+      if(addScore(S.dealer, 2, "His heels (Jack starter)")){ render(); return; } // gameOver posted the win
+    } else {
+      say("Starter: " + cardName(S.starter) + ". Pegging — you lead.");
+    }
+    coach("💡 Pegging: make 15s and 31s, pair the card, and complete runs — in any order, like 4-6-5.");
+    cbLastCell = -1;
+    var patch2 = cbBasePatch();
+    cbPublish(patch2, verb + " — starter " + cardName(S.starter));
+    render(); cbRenderDuelChrome();
+  }
+}
+function cbNextHand(){
+  if(!cbFriend || !cbMatch || !cbMid) return;
+  if(S.phase !== "between") return;
+  if(S.dealer !== "you") return; // only the next dealer deals
+  cbDealLocal();
+  var patch = cbBasePatch();
+  cbPublish(patch, "dealt hand #" + S.handNo);
+  render(); cbRenderDuelChrome();
+}
+
+/* ---- join / poll / apply ---- */
+function cbJoinMatch(mid){
+  var me = cbUid();
+  if(!me){ say("Sign in to the Arcade to play a duel — duels need your Arcade account."); return Promise.resolve(false); }
+  return cbApi("GET", "/turnMatches/" + encodeURIComponent(mid)).then(function(m){
+    if(!m || typeof m !== "object" || m.game !== CB_GAME){ say("⚠️ That duel couldn’t be found — it may have ended, or it isn’t yours."); return false; }
+    if(m.aUid !== me && m.bUid !== me){ say("⚠️ That duel already started — only the two players can open it."); return false; }
+    cbNormalizeState(m);
+    if((m.status === "playing" || m.status === "waiting") && m.updatedAt && (Date.now() - m.updatedAt) > 7 * 86400000){
+      cbApi("PATCH", "/turnMatches/" + encodeURIComponent(mid), {status: "expired", updatedAt: Date.now()});
+      m.status = "expired";
+    }
+    if(m.status === "expired"){ say("⏳ This duel expired — challenge again any time."); return false; }
+    if(m.status === "declined"){ say("⚠️ This duel was declined."); return false; }
+    if(m.status === "left"){ say("⚠️ This duel ended — a player left."); return false; }
+    cbMatchList[mid] = m; cbMid = mid; cbMatch = m;
+    cbSeenMoves = m.moves || 0; cbSeenUpdated = m.updatedAt || 0;
+    try{ localStorage.setItem(CB_LS_MATCH, mid); }catch(e){}
+    if(m.state && m.state.difficulty) difficulty = m.state.difficulty;
+    cbEnterFriend();
+    cbRefreshMyName();
+    if(m.status === "waiting"){
+      if(m.bUid === me){ return cbAccept(); }
+      S = freshState(); S.practice = false; render(); cbRenderDuelChrome();
+      say("Waiting for " + cbOppName(m) + " to accept…");
+      cbStartPoll();
+      return true;
+    }
+    if(m.state && m.state.phase && m.state.phase !== "deal") cbApplyState(m.state);
+    else { S = freshState(); S.practice = false; render(); }
+    if(m.status === "won"){ cbShowDuelEnd(); }
+    else { say(cbIsMyTurn() ? ("Your turn — " + cbTurnHint()) : ("Waiting for " + cbOppName(m) + "…")); }
+    cbRefreshLiveName(cbOppUid(m));
+    cbStartPoll();
+    render(); cbRenderDuelChrome();
+    return true;
+  });
+}
+function cbStartPoll(){ cbStopPoll(); cbPollTimer = setInterval(cbPollTick, CB_POLL_MS); }
+function cbStopPoll(){ if(cbPollTimer){ clearInterval(cbPollTimer); cbPollTimer = null; } }
+function cbPollTick(){
+  if(!cbMatch || !cbMid) return;
+  if(document.hidden) return;
+  if(cbMatch.status !== "waiting" && cbMatch.status !== "playing") return;
+  cbApi("GET", "/turnMatches/" + encodeURIComponent(cbMid)).then(function(m){
+    if(!m || typeof m !== "object") return;
+    if(m.updatedAt === cbSeenUpdated && (m.moves || 0) === cbSeenMoves) return;
+    var wasStatus = cbMatch.status, wasTurn = cbMatch.turn;
+    cbNormalizeState(m);
+    cbMatch = m; cbSeenMoves = m.moves || 0; cbSeenUpdated = m.updatedAt || 0;
+    if((m.status === "playing" || m.status === "waiting") && m.updatedAt && (Date.now() - m.updatedAt) > 7 * 86400000){
+      cbApi("PATCH", "/turnMatches/" + encodeURIComponent(cbMid), {status: "expired", updatedAt: Date.now()});
+      m.status = "expired";
+    }
+    if(m.status === "won"){ cbApplyMatch(m); cbShowDuelEnd(); return; }
+    if(m.status === "left" || m.status === "declined"){
+      say(cbOppName(m) + " " + (m.status === "left" ? "left the duel." : "declined the duel."));
+      cbStopPoll(); cbRestoreSolo(); return;
+    }
+    if(m.status === "expired"){ say("⏳ This duel expired — challenge again any time."); cbStopPoll(); cbRestoreSolo(); return; }
+    if(m.status === "playing" && wasStatus === "waiting"){
+      say(cbOppName(m) + " accepted! " + (m.turn === cbUid() ? "Your turn — pick 2 for the crib." : "They deal first — watch for your hand."));
+    }
+    if(m.status === "playing" && m.turn === cbUid() && wasTurn !== cbUid()) say("Your turn — " + cbTurnHint());
+    cbApplyMatch(m);
+  });
+}
+function cbApplyMatch(m){
+  if(!cbMatch) return;
+  if(m.state && m.state.phase && m.state.phase !== "deal") cbApplyState(m.state);
+  render(); cbRenderDuelChrome();
+}
+function cbTurnHint(){
+  if(!S) return "your move.";
+  if(S.phase === "discard") return "pick 2 cards for the crib.";
+  if(S.phase === "peg") return "play a card (count " + S.total + "/31).";
+  if(S.phase === "between") return "deal the next hand.";
+  return "your move.";
+}
+function cbShowDuelEnd(){
+  try{
+    var winner = S.winner || (cbMatch && cbMatch.winner === cbUid() ? "you" : "ai");
+    var loser = winner === "you" ? "ai" : "you";
+    var ls = S.scores[loser];
+    var skunk = ls <= 90, dbl = ls <= 60;
+    els.resultPanel.hidden = false;
+    els.resultTitle.textContent = winner === "you" ? "🏆 You win the duel!" : "👤 " + cbOppName(cbMatch) + " wins the duel";
+    els.resultBig.textContent = "You " + S.scores.you + " — " + S.scores.ai + " " + cbOppShortName() + " · " + S.handNo + " hands";
+    els.resultSub.textContent = (dbl ? "DOUBLE SKUNK! " + nameOf(loser) + " finished on " + ls + " — under 61. 🦨🦨"
+      : skunk ? "SKUNK! " + nameOf(loser) + " finished on " + ls + " — under the 91 line. 🦨"
+      : "No skunk — " + nameOf(loser) + " made it past the skunk line with " + ls + ".")
+      + " Rematch from the Rooms page — the rematch alternates who deals first.";
+    say(els.resultTitle.textContent + " Final: You " + S.scores.you + " — " + S.scores.ai + " " + cbOppShortName() + ".");
+    render(); cbRenderDuelChrome();
+  }catch(e){}
+}
+
+/* ---- leave / nudge ---- */
+function cbLeave(){
+  if(!cbMatch || !cbMid) return Promise.resolve(false);
+  var me = cbUid();
+  var m = cbMatch, mid = cbMid;
+  if(m.status !== "playing" && m.status !== "waiting"){ cbRestoreSolo(); return Promise.resolve(true); }
+  return cbApi("PATCH", "/turnMatches/" + encodeURIComponent(mid), {status: "left", winner: null, updatedAt: Date.now()}).then(function(r){
+    if(r === null){ say("⚠️ That did not save — the new rules publish is still pending. Try again in a moment."); return false; }
+    var opp = cbOppUid(m);
+    cbApi("POST", "/dmInbox/" + opp + "/msgs.json", {kind: "turn", from: me, to: opp, game: CB_GAME, matchId: mid, text: cbMyName() + " left your Cribbage duel.", link: "game:cribbage?match=" + mid, at: Date.now(), read: false});
+    cbRestoreSolo();
+    say("You left the duel.");
+    return true;
+  });
+}
+function cbNudge(){
+  var me = cbUid();
+  if(!cbMatch || !cbMid || cbMatch.status !== "playing" || cbMatch.turn === me) return Promise.resolve(false);
+  var key = "cb_duel_nudge." + cbMid;
+  try{ var last = parseInt(localStorage.getItem(key) || "0", 10); if(Date.now() - last < 10 * 60 * 1000) return Promise.resolve(false); }catch(e){}
+  try{ localStorage.setItem(key, String(Date.now())); }catch(e){}
+  var opp = cbOppUid(cbMatch);
+  return cbApi("POST", "/dmInbox/" + opp + "/msgs.json", {kind: "turn", from: me, to: opp, game: CB_GAME, matchId: cbMid, text: cbMyName() + " nudged you — your turn in Cribbage!", link: "game:cribbage?match=" + cbMid, at: Date.now(), read: false}).then(function(out){ return !!out; });
+}
+
+/* ---- duel chrome ---- */
+function cbSetTextNode(el, oldText, newText){
+  try{
+    for(var i = 0; i < el.childNodes.length; i++){
+      var n = el.childNodes[i];
+      if(n.nodeType === 3 && n.nodeValue.indexOf(oldText) !== -1){ n.nodeValue = n.nodeValue.replace(oldText, newText); return; }
+    }
+  }catch(e){}
+}
+function cbEnsureDuelBar(){
+  try{
+    if(document.getElementById("cbDuelBar")) return;
+    var st = document.createElement("style");
+    st.textContent = ".cb-duelbar{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 12px;box-shadow:var(--shadow);margin-bottom:12px;font-size:14px}.cb-duel-line{display:flex;justify-content:space-between;gap:4px 8px;align-items:baseline;flex-wrap:wrap}.cb-duel-line strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cb-duel-turn{color:var(--muted);font-weight:700;white-space:nowrap}.cb-duel-actions{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.cb-duel-actions .btn{flex:1;min-height:36px;font-size:13.5px}";
+    document.head.appendChild(st);
+    var bar = document.createElement("div");
+    bar.className = "cb-duelbar"; bar.id = "cbDuelBar"; bar.style.display = "none";
+    bar.innerHTML = '<div class="cb-duel-line"><strong id="cbDuelVs">👥 Duel</strong><span class="cb-duel-turn" id="cbDuelTurn"></span></div><div class="cb-duel-actions"><button class="btn" id="cbNudgeBtn" type="button">👉 Nudge</button><button class="btn" id="cbLeaveBtn" type="button">🚪 Leave duel</button></div>';
+    var table = document.querySelector(".gv-mid .table") || document.querySelector("section.table");
+    if(table && table.parentNode) table.parentNode.insertBefore(bar, table);
+    else document.body.appendChild(bar);
+    var nb = document.getElementById("cbNudgeBtn");
+    if(nb) nb.addEventListener("click", function(){ cbNudge().then(function(ok){ if(ok) say("Nudge sent — " + cbOppName(cbMatch) + " has been poked."); }); });
+    var lb = document.getElementById("cbLeaveBtn");
+    if(lb) lb.addEventListener("click", function(){ cbLeave(); });
+  }catch(e){}
+}
+function cbEnterFriend(){
+  cbFriend = true;
+  try{ document.body.classList.add("cb-friend"); }catch(e){}
+  cbEnsureDuelBar();
+  try{ if(els.practiceBtn) els.practiceBtn.style.display = "none"; }catch(e){}
+  try{ var nm = document.getElementById("newMatchBtn"); if(nm) nm.style.display = "none"; }catch(e){}
+  cbRenderDuelChrome();
+}
+function cbRenderDuelChrome(){
+  if(!cbFriend) return;
+  try{
+    var me = cbUid(), oppName = cbOppName(cbMatch);
+    var bar = document.getElementById("cbDuelBar");
+    if(bar){
+      bar.style.display = "";
+      var vs = document.getElementById("cbDuelVs");
+      if(vs) vs.textContent = "👥 Duel vs " + oppName;
+      var turn = document.getElementById("cbDuelTurn");
+      if(turn){
+        if(!cbMatch) turn.textContent = "";
+        else if(cbMatch.status === "waiting") turn.textContent = cbMatch.bUid === me ? "Your deal — accept to start" : "Waiting for " + oppName + " to accept…";
+        else if(cbMatch.status === "playing") turn.textContent = cbMatch.turn === me ? "Your turn" : oppName + "'s turn";
+        else if(cbMatch.status === "won") turn.textContent = (cbMatch.winner === me ? "You win!" : oppName + " wins");
+        else turn.textContent = cbMatch.status;
+      }
+    }
+    var aiLabel = document.getElementById("aiLabel");
+    if(aiLabel) cbSetTextNode(aiLabel, "🤖 AI opponent", "👤 " + oppName);
+    var tracks = document.querySelectorAll(".track-name");
+    if(tracks[1]) cbSetTextNode(tracks[1], "AI", oppName);
+    var sub = document.querySelector(".game-sub");
+    if(sub) sub.textContent = "You vs " + oppName + " — peg your way around the board, first to 121 wins. Watch the skunk line at 90!";
+    var pb = document.getElementById("practiceBtn"); if(pb) pb.style.display = "none";
+    var nm = document.getElementById("newMatchBtn"); if(nm) nm.style.display = "none";
+    var diff = (cbMatch && cbMatch.state && cbMatch.state.difficulty) || "normal";
+    document.querySelectorAll(".diff-btn").forEach(function(b){ b.disabled = true; b.title = "Difficulty is locked to this duel (" + diff + ")"; });
+    var rm = document.getElementById("btnRematch"); if(rm) rm.style.display = "none";
+    if(els.btnNextHand && S && S.phase === "between"){ els.btnNextHand.disabled = (S.dealer !== "you"); }
+  }catch(e){}
+}
+function cbRestoreSoloChrome(){
+  try{
+    var aiLabel = document.getElementById("aiLabel");
+    if(aiLabel) cbSetTextNode(aiLabel, "👤", "🤖 AI opponent");
+    var tracks = document.querySelectorAll(".track-name");
+    if(tracks[1]) cbSetTextNode(tracks[1], tracks[1].textContent.trim(), "AI");
+    var sub = document.querySelector(".game-sub");
+    if(sub) sub.textContent = "You vs the AI — peg your way around the board, first to 121 wins. Watch the skunk line at 90!";
+    var pb = document.getElementById("practiceBtn"); if(pb) pb.style.display = "";
+    var nm = document.getElementById("newMatchBtn"); if(nm) nm.style.display = "";
+    document.querySelectorAll(".diff-btn").forEach(function(b){ b.disabled = false; b.title = ""; });
+    var rm = document.getElementById("btnRematch"); if(rm) rm.style.display = "";
+  }catch(e){}
+}
+function cbRestoreSolo(){
+  cbStopPoll(); cbMatch = null; cbMid = null; cbContext = null;
+  cbSeenMoves = -1; cbSeenUpdated = -1; cbCountSteps = [];
+  cbFriend = false;
+  try{ localStorage.removeItem(CB_LS_MATCH); }catch(e){}
+  try{ document.body.classList.remove("cb-friend"); }catch(e){}
+  try{ var bar = document.getElementById("cbDuelBar"); if(bar) bar.style.display = "none"; }catch(e){}
+  cbRestoreSoloChrome();
+  newMatch();
+}
+
+/* ---- entry points + boot ---- */
+function cbOpenMatch(mid){
+  if(!mid) return Promise.resolve(false);
+  cbContext = {kind: "match"};
+  return cbJoinMatch(mid);
+}
+function cbOpenChallenge(o){
+  cbContext = {kind: "challenge", uid: o.uid, name: o.name || "a friend"};
+  if(o.mid) return cbOpenMatch(o.mid);
+  say("Challenge ready — pick a friend in the Arcade to send it.");
+  return Promise.resolve(false);
+}
+function cbOpenRematch(d){
+  cbContext = {kind: "rematch", rematchOf: d.rematchOf, firstUid: d.firstUid || null, oppUid: d.oppUid, oppName: d.oppName};
+  if(d.mid) return cbOpenMatch(d.mid);
+  return Promise.resolve(false);
+}
+function cbBoot(){
+  function post(msg){ try{ if(window.parent && window.parent !== window) window.parent.postMessage(msg, "*"); }catch(e){} }
+  post({type: "holo-cb-ready", game: CB_GAME, mid: cbMid || null});
+  window.addEventListener("message", function(ev){
+    var d = ev && ev.data;
+    if(!d || typeof d !== "object") return;
+    if(d.type === "holo-cb-match" && d.mid) cbOpenMatch(d.mid);
+    else if(d.type === "holo-cb-challenge" && d.uid) cbOpenChallenge({uid: d.uid, name: d.name || "a friend", mid: d.mid || null});
+    else if(d.type === "holo-cb-rematch" && d.rematchOf) cbOpenRematch(d);
+  });
+  cbRefreshMyName();
+  var q = new URLSearchParams(location.search || "");
+  var mid = q.get("match");
+  if(mid){ cbOpenMatch(mid); return; }
+  var stored = null;
+  try{ stored = localStorage.getItem(CB_LS_MATCH); }catch(e){}
+  if(stored) cbOpenMatch(stored);
+}
+window.holoCribbage = {
+  isFriend: cbIsFriend,
+  openMatch: cbOpenMatch,
+  openChallenge: cbOpenChallenge,
+  openRematch: cbOpenRematch,
+  accept: cbAccept,
+  leave: cbLeave,
+  nudge: cbNudge,
+  rematch: function(){ say("Rematch from the Rooms page — the rematch alternates who deals first."); return Promise.resolve(false); },
+  setAuth: function(a){ try{ localStorage.setItem(CB_AUTH_KEY, JSON.stringify(a)); }catch(e){} },
+  setMatch: function(mid, m){ cbMid = mid; cbMatch = m; cbMatchList[mid] = m; cbSeenMoves = m.moves || 0; cbSeenUpdated = m.updatedAt || -1; },
+  state: function(){ return cbMatch ? cbMatch.state : null; },
+  matchId: function(){ return cbMid; },
+  serialize: function(){ return cbSerialize(); },
+  applyState: cbApplyState,
+  pollNow: cbPollTick,
+  publish: cbPublish
+};
+cbBoot();
+</script>
+
 </body>
 </html>
