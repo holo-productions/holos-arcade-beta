@@ -25275,6 +25275,33 @@ function renderTesterAuth(){
   var GM_PANEL_GAMES = { 'dots-and-boxes':1, 'gomoku':1, 'nim':1, 'word-chain-duel':1, 'guess-the-number-duel':1, 'dice-duel':1 };
   function gmIsPanelGame(slug){ return !!GM_PANEL_GAMES[slug]; }
   var gmModeChanged = false;
+  /* HUB-DUEL-CONTINUE-2026-11-28 (Holo 2026-11-28 17:09 "Yeah" — the menu gets a way into the duel you already have): the start pop-up opens over a handed-in duel with Solo pre-selected and no way into it — START then closes the match view and boots solo (openGame's solo path), and '2 Players' opens a NEW-challenge picker. When a match is already open for this game, the menu offers it as the primary path instead. gmOpenDuel() returns the open duel {mid, match, opp, line} or null. Turn games read it from holoTurn.openMatch(); Pool reads it from holoRooms.currentMatch() (Pool matches are not held by the turn module). Only waiting/playing matches count — an ended match is never offered. */
+  function gmOpenDuel(){
+    if(!currentSlug) return null;
+    var mid = null, m = null;
+    try {
+      if(window.holoTurn && typeof window.holoTurn.openMatch === 'function') mid = window.holoTurn.openMatch();
+      if(mid){
+        var ms = (typeof window.holoTurn.matches === 'function') ? window.holoTurn.matches() : null;
+        m = ms ? ms[mid] : null;
+      }
+      if(!m && window.holoRooms && typeof window.holoRooms.currentMatch === 'function' && typeof window.holoRooms.match === 'function'){
+        var pm = window.holoRooms.currentMatch();
+        if(pm){ var pmr = window.holoRooms.match(pm); if(pmr){ mid = pm; m = pmr; } }
+      }
+    } catch(e){ return null; }
+    if(!m || m.game !== currentSlug) return null;
+    if(m.status !== 'waiting' && m.status !== 'playing') return null;
+    var me = null;
+    try { me = (window.holoTurn && typeof window.holoTurn.me === 'function') ? window.holoTurn.me() : null; } catch(e){}
+    var opp = (me && m.aUid === me) ? (m.bName || '') : (m.aName || '');
+    if(!opp) opp = 'your friend';
+    var line;
+    if(m.status === 'waiting') line = 'Waiting for ' + opp + ' to accept';
+    else if(m.turn === me) line = 'Your turn';
+    else line = 'Waiting on ' + opp;
+    return { mid:mid, match:m, opp:opp, line:line };
+  }
   function renderGmModes(){
     var cfg = GM_MODES[currentSlug];
     if(!cfg || !gmModeSettings){ if(gmModeSettings) gmModeSettings.hidden = true; if(gmModeRow) gmModeRow.innerHTML = ''; return; } /* DIFFICULTY-POPUP-2026-11-27: clear the row when hiding, so stale buttons from the previous game do not linger in the hidden DOM. */
@@ -25284,7 +25311,30 @@ function renderTesterAuth(){
     var cur = null;
     try { cur = localStorage.getItem(cfg.key); } catch(e){ cur = null; }
     if(!cur || !cfg.opts.some(function(o){ return o[0] === cur; })) cur = cfg.def;
+    /* Duel-continue (2026-11-28): a handed-in duel is the primary path — prepend a "Continue duel" option, pre-selected, ahead of Solo / 2 Players. It is an action like 'duel', never stored: it writes no mode key and sets no mode-changed reload. */
+    var _duel = gmOpenDuel();
+    if(_duel) cur = 'duel-open';
     gmModeRow.innerHTML = '';
+    if(_duel){
+      (function(){
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'gm-diff-btn active';
+        var _lb = document.createElement('span'); _lb.textContent = 'Continue duel'; b.appendChild(_lb);
+        var _sm = document.createElement('small'); _sm.textContent = 'vs ' + _duel.opp + ' — ' + _duel.line; b.appendChild(_sm);
+        b.setAttribute('data-gm-mode', 'duel-open');
+        b.setAttribute('aria-pressed', 'true');
+        b.addEventListener('click', function(){
+          /* A duel is real play — Practice does not apply here. Turn it off so the duel does not open under a practice banner. */
+          gmModeChanged = false;
+          try { if(window.holoPractice && typeof window.holoPractice.set === 'function') window.holoPractice.set(currentSlug, false); } catch(e){}
+          syncGmPractice();
+          gmModeRow.querySelectorAll('.gm-diff-btn').forEach(function(x){
+            var on = x === b; x.classList.toggle('active', on); x.setAttribute('aria-pressed', on ? 'true' : 'false');
+          });
+        });
+        gmModeRow.appendChild(b);
+      })();
+    }
     cfg.opts.forEach(function(o){
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'gm-diff-btn' + (o[0] === cur ? ' active' : '');
@@ -25685,6 +25735,21 @@ function renderTesterAuth(){
     /* HUB-PHONE-BUTTONS-FULLSCREEN-2026-11-28: auto-fullscreen on START (Holo 2026-11-28 11:58) — first, while this is still the real tap gesture. Best-effort, never blocks the start. */
     try { if(window.holoRequestGameFullscreen) window.holoRequestGameFullscreen(); } catch(e){}
     var btn = currentBtn;
+    /* Duel-continue (2026-11-28): START with "Continue duel" selected enters the handed-in duel. Stamp the match-open flag so openGame treats this as a match open (it exempts the match-view close and clears the solo flags); do NOT set __holoHubStart, so lazyFrame does not reload the frame that already holds the duel; gmModeChanged stays false, so the src is not stripped; skip applyPendingDiff (the match's difficulty is locked). The card click still fires, so the play-count hooks run as on a real start. If the duel closed since the menu rendered, fall through to the normal start. */
+    var _duelStart = null;
+    try {
+      var _activeMode = gmModeRow ? gmModeRow.querySelector('.gm-diff-btn.active') : null;
+      if(_activeMode && _activeMode.getAttribute('data-gm-mode') === 'duel-open') _duelStart = gmOpenDuel();
+    } catch(e){ _duelStart = null; }
+    if(_duelStart){
+      gmModeChanged = false;
+      try { window.__spMatchOpenMid = _duelStart.mid; } catch(e){}
+      window.__holoDirectStart = true;
+      closeMenu();
+      if(btn) btn.click();
+      else if(window.holoOpenGame) window.holoOpenGame(currentSlug);
+      return;
+    }
     closeMenu();
     /* START-POPUP-FIX-2026-11-27 (Holo 12:16): the mode was picked in the pop-up — if the frame is already loaded with the old mode, reload it so the new mode takes effect (the game reads its mode key only on load). A mode change starts a new game, same as the game's own mode buttons. The frame is reloaded by lazyFrame with hubstart=1, so START still opens straight into the board. */
     if(gmModeChanged){
