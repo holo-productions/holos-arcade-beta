@@ -28668,7 +28668,8 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
     return out;
   }
   function closeDuelPicker(){ var p = document.getElementById('duelFriendPanel'); if(p) p.remove(); }
-  function openDuelPicker(){
+  function openDuelPicker(pre){
+    /* DUEL-ME-BUTTON: optional preselect {uid, name} — the "Duel me" button opens this existing picker with the inviter pre-filled. The confirm button runs the existing startDuel() (library game cards -> challenge()), so the tester picks the game. No-arg calls (Rooms Duel button) are unchanged. */
     closeDuelPicker();
     var friends = listFriends();
     var panel = document.createElement('div');
@@ -28678,13 +28679,17 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
     panel.setAttribute('aria-label', 'Duel');
     var h = '<div class="fav-friend-card">';
     h += '<h3>Duel</h3>';
-    h += '<p class="fav-friend-sub">Pick a friend, then pick a game to duel them in.</p>';
+    h += '<p class="fav-friend-sub">' + ((pre && pre.uid) ? esc(pre.name || 'Tester') + ' invited you to duel \u2014 tap below, then pick a game.' : 'Pick a friend, then pick a game to duel them in.') + '</p>';
+    if(pre && pre.uid){
+      h += '<div class="fav-friend-list"><button type="button" data-duel-picked-uid="' + esc(pre.uid) + '" data-duel-picked-name="' + esc(pre.name || 'Tester') + '">\u2694\uFE0F Duel ' + esc(pre.name || 'Tester') + ' \u2014 pick a game</button></div>';
+    }
     if(!friends.length){
       h += '<p class="fav-friend-note">No friends yet — add friends first, then challenge one from here.</p>';
       h += '<div class="fav-friend-list"><button type="button" data-duel-go-friends="1">Go to Friends</button></div>';
     } else {
       h += '<div class="fav-friend-list">';
       friends.forEach(function(f){
+        if(pre && pre.uid && f.uid === pre.uid) return; /* DUEL-ME-BUTTON: the pre-filled opponent is already shown above — don't list them twice. */
         h += '<button type="button" data-duel-friend-uid="' + esc(f.uid || '') + '" data-duel-friend-code="' + esc(f.code || '') + '" data-duel-friend-name="' + esc(f.name) + '">' + esc(f.name) + '</button>';
       });
       h += '</div>';
@@ -28700,6 +28705,15 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
       if(goBtn){
         closeDuelPicker();
         try { if(window.holoShowView) window.holoShowView('friends'); else location.hash = '#friends'; } catch(e){ location.hash = '#friends'; }
+        return;
+      }
+      /* DUEL-ME-BUTTON: the pre-filled opponent's confirm — same existing startDuel() the friend buttons use. */
+      var pk = ev.target && ev.target.closest ? ev.target.closest('[data-duel-picked-uid]') : null;
+      if(pk){
+        var puid = pk.getAttribute('data-duel-picked-uid');
+        var pname = pk.getAttribute('data-duel-picked-name') || 'Tester';
+        closeDuelPicker();
+        if(puid) startDuel(puid, pname);
         return;
       }
       var fb = ev.target && ev.target.closest ? ev.target.closest('[data-duel-friend-uid],[data-duel-friend-code]') : null;
@@ -28890,6 +28904,9 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
 .dm-bubble.theirs{align-self:flex-start;background:#0a0620;border:2px solid #8b5cff;border-bottom-left-radius:4px}
 .dm-bubble .dm-when{display:block;font-size:11px;color:#b8f4ff;margin-top:3px}
 .dm-bubble .dm-report{background:none;border:none;color:#b8f4ff;font-size:11.5px;font-weight:700;cursor:pointer;padding:2px 0 0;text-decoration:underline}
+.dm-bubble .dm-duel-invite{display:block;width:100%;text-align:center;padding:12px 14px;border-radius:12px;border:2px solid var(--pink);background:linear-gradient(135deg,#8b5cff,#ff2e9a);color:#fff;font:inherit;font-weight:700;cursor:pointer;min-height:44px}
+.dm-bubble .dm-duel-invite:hover{filter:brightness(1.15)}
+.dm-bubble .dm-duel-sent{font-weight:700}
 .dm-sticker{width:64px;height:52px;display:block}
 .dm-sticker svg{width:100%;height:100%}
 .dm-compose{display:flex;gap:8px;padding:0 14px 12px;align-items:center}
@@ -29541,7 +29558,7 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
           var last = list[list.length - 1];
           var unread = 0;
           list.forEach(function(m){ if(m.fromUid !== uid) unread++; });
-          var preview = (last.kind === 'sticker') ? ('[sticker:' + (last.sticker || '') + ']') : String(last.text || '');
+          var preview = (last.kind === 'sticker') ? ('[sticker:' + (last.sticker || '') + ']') : (String(last.text || '') === DUEL_INVITE_TEXT) ? DUEL_INVITE_PREVIEW : String(last.text || '');
           var entry = threads[tid];
           if(!entry){
             entry = { withUid: fuid, withName: friendName(fuid), lastMessageAt: last.createdAt || Date.now(), lastPreview: preview, lastKind: last.kind || 'text', unread: unread };
@@ -29656,6 +29673,22 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
     if(send) send.disabled = dis;
     if(dis){ hideKeyboard(); stopSpeech(); }
   }
+  /* DUEL-ME-BUTTON-2026-11-29 (Holo 2026-11-29 10:39 "Yes, build it" — a real "Duel me" button in the thank-you DM): the wire encoding of a duel invite. Live R3 rules (dmThreads messages .validate) only allow kind 'text'/'sticker', so the invite travels R3-safe as kind 'text' + this marker text — a kind 'duel-invite' write would be denied until a future rules publish. The marker never displays as text: loadMessages renders it as the button, and the preview surfaces show the label. The renderer also accepts a real kind 'duel-invite' (forward-compat). The button's opponent is always the message SENDER (m.fromUid/fromName, and the rules enforce fromUid === auth.uid), so typing the marker can only invite a duel with yourself. */
+  var DUEL_INVITE_TEXT = '[duel-invite]';
+  var DUEL_INVITE_PREVIEW = '\u2694\uFE0F Duel invite \u2014 tap to pick a game';
+  function isDuelInvite(m){
+    if(!m || typeof m !== 'object') return false;
+    if(m.kind === 'duel-invite') return true;
+    return (m.text || '') === DUEL_INVITE_TEXT;
+  }
+  function openDuelInvitePicker(uid, name){
+    /* DUEL-ME-BUTTON: the recipient tapped the "Duel me" button — open the existing "Duel a friend" picker (openDuelPicker, exposed on window.holoEntryPoints) with the inviter pre-filled. Its flow — pick friend, then pick a game on the library cards via startDuel — is the existing challenge path. Fall back to startDuel (straight to the game pick) if the picker is unavailable. */
+    try {
+      if(window.holoEntryPoints && typeof window.holoEntryPoints.openDuelPicker === 'function'){ window.holoEntryPoints.openDuelPicker({ uid:uid, name:name }); return; }
+      if(window.holoEntryPoints && typeof window.holoEntryPoints.startDuel === 'function'){ window.holoEntryPoints.startDuel(uid, name); return; }
+    } catch(e){}
+    try { toast('Multiplayer is still loading \u2014 try again in a moment.'); } catch(e){}
+  }
   function loadMessages(){
     if(!openTid || !openA || !openB) return Promise.resolve(false);
     var uid = myUid();
@@ -29677,6 +29710,11 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
         var mine = m.fromUid === uid;
         var inner = '';
         if(m.kind === 'sticker'){ inner = stickerHtml(m.sticker); }
+        else if(isDuelInvite(m)){
+          /* DUEL-ME-BUTTON: a duel invite renders as a real button for the recipient and a static label for the sender (who sees their own invite). The opponent is the message sender (m.fromUid/fromName) — never taken from the text. Plain-text and sticker messages are untouched. */
+          if(mine){ inner = '<span class="dm-duel-sent">\u2694\uFE0F Duel invite sent \u2014 waiting for ' + esc(openName) + ' to pick a game.</span>'; }
+          else { inner = '<button type="button" class="dm-duel-invite" data-duel-invite-uid="' + esc(m.fromUid || '') + '" data-duel-invite-name="' + esc(m.fromName || 'HoloElizabeth') + '">\u2694\uFE0F Duel me \u2014 your pick</button>'; }
+        }
         else inner = esc(maskText(m.text || ''));
         var rep = (!mine) ? '<button type="button" class="dm-report" data-dm-report="' + esc(m.id) + '">Report this message</button>' : '';
         return '<div class="dm-bubble ' + (mine ? 'mine' : 'theirs') + '">' + inner + '<span class="dm-when">' + esc(when(m.createdAt)) + '</span>' + rep + '</div>';
@@ -29686,6 +29724,15 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
           var id = b.getAttribute('data-dm-report');
           var m = null; msgs.forEach(function(x){ if(x.id === id) m = x; });
           if(m) reportMessage(m);
+        });
+      });
+      /* DUEL-ME-BUTTON: tapping "Duel me" opens the existing duel picker with the inviter pre-filled; the tester then picks the game. */
+      box.querySelectorAll('[data-duel-invite-uid]').forEach(function(b){
+        b.addEventListener('click', function(){
+          var uid = b.getAttribute('data-duel-invite-uid') || '';
+          var name = b.getAttribute('data-duel-invite-name') || 'HoloElizabeth';
+          if(!uid) return;
+          openDuelInvitePicker(uid, name);
         });
       });
       box.scrollTop = box.scrollHeight;
@@ -29737,7 +29784,7 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
       if(bodyText.length > MAX_LEN){ toast('Keep it under 500 characters, agent.'); return; }
       if(/https?:\/\/|www\./i.test(bodyText)){ toast('Links are not allowed in direct messages — type it out instead.'); return; }
     }
-    var preview = (kind === 'sticker') ? ('Sent a sticker' + (stickerById(stickerId) ? ' — ' + stickerById(stickerId).label : '')) : bodyText.slice(0, 80);
+    var preview = (kind === 'sticker') ? ('Sent a sticker' + (stickerById(stickerId) ? ' — ' + stickerById(stickerId).label : '')) : (bodyText === DUEL_INVITE_TEXT) ? DUEL_INVITE_PREVIEW : bodyText.slice(0, 80);
     ensureThread(openA, openB).then(function(ok){
       if(!ok){ toast('Direct messages need one more Arcade update — the new rules publish is still pending.'); return; }
       return myName().then(function(n){
@@ -29846,7 +29893,13 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
   setInterval(function(){ ensureBadge(); if(myUid()) refresh(); }, 30000);
   setInterval(function(){ injectMessageButtons(); }, 5000);
   setTimeout(function(){ buildUI(); refresh(); injectMessageButtons(); }, 2500);
-  window.holoDMs = { open: openThread, close: closeThread, refresh: refresh, unreadCount: unreadCount, stickers: STICKERS, emojis: EMOJIS, keyboard: toggleKeyboard, openThreadId:function(){ return openTid; } };
+  function sendDuelInvite(){
+    /* DUEL-ME-BUTTON: sends the "Duel me - your pick" button message in the currently open DM thread, through the existing sendMessage machinery (same ensureThread / POST / inbox-bump / re-render path as a text message). The browser task calls window.holoDMs.sendDuelInvite() right after sending the thank-you text. Returns false when no thread is open. */
+    if(!openTid || !openA || !openB || !openWith) return false;
+    sendMessage('text', DUEL_INVITE_TEXT);
+    return true;
+  }
+  window.holoDMs = { open: openThread, close: closeThread, refresh: refresh, unreadCount: unreadCount, stickers: STICKERS, emojis: EMOJIS, keyboard: toggleKeyboard, openThreadId:function(){ return openTid; }, sendDuelInvite: sendDuelInvite };
 })();
 </script>
 <script>
