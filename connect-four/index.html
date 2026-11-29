@@ -341,6 +341,13 @@
       .rail-settings .optrow label{ width:100%; }
       .rail-settings select{ flex:1 1 auto; min-width:0; max-width:none; }
       .rail-settings .note{ font-size:12px; color:var(--muted); margin:8px 2px 0; }
+      /* POPUP-STANDARD-PHASE1-2026-11-29 (D10): in hubstart mode the
+         First move pick lives in the hub pop-up (GM_EXTRA
+         connect4_firstmove) — the in-game select hides, but only
+         once the hub key has actually been applied (see
+         applyHubFirstMove); a hubstart boot with no hub key keeps
+         the select, so the setting is never left without a picker. */
+      .c4-hubstart #firstMoveRow{ display:none; }
       .rail-settings .auxrow{ display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
       .playrow{ justify-content:center; }
       .btn{
@@ -632,7 +639,7 @@ a{color:var(--ha-cyan)}
           <button class="seg" id="mode2p" aria-pressed="false"><b>👥 2 Players</b><small>Pass-and-play, same device</small></button>
           <button class="seg" id="modePractice" aria-pressed="false"><b>🎯 Practice round</b><small>Hints on — nothing counts</small></button>
         </div>
-        <div class="optrow">
+        <div class="optrow" id="firstMoveRow">
           <label>First move
             <select id="firstMove">
               <option value="player" selected>You / Red</option>
@@ -719,7 +726,7 @@ a{color:var(--ha-cyan)}
         <h3>Special rules in this version</h3>
         <ul>
           <li><b>Undo:</b> in Vs Computer, Undo takes back the last full round (the computer's reply and your move), so it's always your turn again. In 2 Players it takes back one move. Undoing a finished game also removes it from the score and bests.</li>
-          <li><b>Difficulty:</b> Easy looks 2 moves ahead and sometimes plays a friendly random move; Medium looks 5 ahead; Hard looks 7 ahead and picks the strongest line it can find.</li>
+          <li><b>Difficulty:</b> Easy looks 2 moves ahead and sometimes plays a friendly random move; Normal looks 5 ahead; Hard looks 7 ahead and picks the strongest line it can find.</li>
           <li><b>Practice mode:</b> a third mode against the computer. Every turn it highlights a suggested column above the board and explains the pick — a win, a block, or the strongest build it can find. Nothing in a practice round is scored.</li>
           <li><b>Rematch</b> starts a fresh board with the same mode, difficulty, and first-move setting.</li>
           <li>No chat, no accounts, no real-money play — just the board.</li>
@@ -817,6 +824,37 @@ a{color:var(--ha-cyan)}
       }
       function savePrefs(){
         try { localStorage.setItem(LS_PREFS, JSON.stringify({ mode:uiMode, difficulty:difficulty, firstMove:firstMove, soundOn:soundOn })); } catch(e){}
+      }
+
+      // ---------- Hub pop-up standard, Phase 1 (D5 + D10) ----------
+      // Hubstart detection accepts both ?hubstart=1 and ?solo=1.
+      var isHubstart = (function(){
+        try {
+          var q = new URLSearchParams(window.location.search);
+          return q.get("hubstart") === "1" || q.get("solo") === "1";
+        } catch(e){ return false; }
+      })();
+      // First move lives in the hub pop-up (GM_EXTRA key
+      // "connect4_firstmove") when the hub provides it. Apply it at
+      // boot in hubstart mode and hide this game's own First move
+      // select (S7 class hiding) — but only once a valid hub value
+      // has been applied, so a hubstart boot with no hub key keeps
+      // the select working exactly as today. Standalone boots never
+      // touch the key. The value is written back into the game's own
+      // prefs by setMode/savePrefs at boot, like the hub difficulty
+      // pick (which the pop-up writes straight into
+      // connect-four-prefs-v1 and loadPrefs already reads at boot).
+      // Re-applied on every new game in hubstart mode, so a pop-up
+      // pick changed on a re-START without a frame reload still
+      // lands on the next game.
+      function applyHubFirstMove(){
+        if (!isHubstart) return false;
+        var v = null;
+        try { v = localStorage.getItem("connect4_firstmove"); } catch(e){}
+        if (v !== "player" && v !== "other" && v !== "alternate") return false;
+        firstMove = v;
+        try { document.documentElement.classList.add("c4-hubstart"); } catch(e){}
+        return true;
       }
 
       // ---------- DOM ----------
@@ -964,6 +1002,7 @@ a{color:var(--ha-cyan)}
       }
 
       function newGame(){
+        if (isHubstart) applyHubFirstMove();
         board = emptyBoard();
         moveHistory = [];
         winner = null; winCells = null; gameOver = false; movesMade = 0; aiThinking = false;
@@ -1437,6 +1476,7 @@ a{color:var(--ha-cyan)}
 
       // ---------- Init ----------
       loadPrefs();
+      applyHubFirstMove();
       $("soundBtn").textContent = "Sound: " + (soundOn ? "on" : "off");
       $("soundBtn").setAttribute("aria-pressed", soundOn ? "true" : "false");
       buildBoardDom();
