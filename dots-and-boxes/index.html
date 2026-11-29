@@ -479,12 +479,19 @@ body{background:radial-gradient(120% 120% at 50% 0%, #131a4a 0%, #080b26 55%, #0
 .rail-settings .picker{ flex-wrap:wrap; }
 .rail-settings .picker .lbl{ flex:1 1 100%; }
 .rail-settings .picker .btn{ flex:1 1 0; min-width:0; }
-/* The shared difficulty scale relabels Easy/Medium/Hard with audience
+/* The shared difficulty scale relabels Easy/Normal/Hard with audience
    names + bands (Duckling / Explorer / Super Star) - too long for three
    narrow rail buttons, so the difficulty row stacks full-width. */
 .rail-settings #diffRow{ flex-direction:column; align-items:stretch; }
 .rail-settings #diffRow .btn{ width:100%; }
 .rail-settings .note{ font-size:12px; color:#c9b8ff; margin:8px 2px 0; }
+/* POPUP-STANDARD-PHASE1-2026-11-29 (D10): in hubstart mode the board
+   size lives in the hub pop-up (GM_EXTRA dots_boardsize) — the
+   in-game size row hides, but only once the hub key has actually
+   been applied (see applyHubBoardSize); a hubstart boot with no hub
+   key keeps the buttons, so the setting is never left without a
+   picker. */
+.dots-hubstart #sizeRow{display:none}
 @media (max-width:759px){ .rail-settings{ margin:6px 0 0; } }
 </style>
 
@@ -539,7 +546,7 @@ body{background:radial-gradient(120% 120% at 50% 0%, #131a4a 0%, #080b26 55%, #0
 <div class="picker" id="diffRow" style="display:none">
 <span class="lbl">Computer</span>
 <button class="btn" id="diffEasy" data-level="easy">Easy</button>
-<button class="btn" id="diffMed" data-level="medium">Medium</button>
+<button class="btn" id="diffMed" data-level="medium">Normal</button>
 <button class="btn" id="diffHard" data-level="hard">Hard</button>
 </div>
 <p class="note">Mode is also offered on the game-start menu before you play.</p>
@@ -647,6 +654,36 @@ var mode = "2p";
    hub reloads the frame on START expecting the game to read its mode
    key, like tic-tac-toe. Default stays 2 Players. */
 try { if (localStorage.getItem("holos-arcade-dots-and-boxes-mode") === "solo") mode = "cpu"; } catch(e) {}
+/* Hub pop-up standard, Phase 1 (D5 + D10): hubstart detection
+   accepts both ?hubstart=1 and ?solo=1. Board size lives in the hub
+   pop-up (GM_EXTRA key "dots_boardsize", a string "3"/"4"/"5") when
+   the hub provides it: read it at boot in hubstart mode (coerced
+   with +), apply it like the in-game size buttons do (persisted
+   into the game's own settings), and hide this game's own size row
+   (S7 class hiding) — but only once a valid hub value has been
+   applied, so a hubstart boot with no hub key keeps the buttons
+   working exactly as today. Standalone boots never touch the key.
+   Re-read on every new round in hubstart mode, so a pop-up pick
+   changed on a re-START without a frame reload still lands on the
+   next round. */
+var isHubstart = (function(){
+  try { var q = new URLSearchParams(window.location.search); return q.get("hubstart") === "1" || q.get("solo") === "1"; } catch(e){ return false; }
+})();
+function applyHubBoardSize(){
+  if(!isHubstart) return false;
+  var v = null;
+  try { v = localStorage.getItem("dots_boardsize"); } catch(e){}
+  if(v === null || v === undefined || v === "") return false;
+  var n = +v;
+  if(n !== 3 && n !== 4 && n !== 5) return false;
+  try { document.documentElement.classList.add("dots-hubstart"); } catch(e){}
+  if(n === boardSize) return true;
+  boardSize = n; DOTS = n + 1;
+  saveSettings();
+  resetMatch();
+  return true;
+}
+applyHubBoardSize();
 var current = 1; // 1 or 2
 var gameOver = false;
 var scores = loadScores();
@@ -1027,7 +1064,7 @@ function threeSidedAfter(edge, h, v, bx) {
 /* DOTS-UPGRADES-2026-11-25: computer difficulty.
    Easy: mostly random — takes a free box only 1 time in 4, otherwise
    ignores the board entirely.
-   Medium (the original computer): takes a box when it can, else random.
+   Normal (the original computer): takes a box when it can, else random.
    Hard: takes every box it can (most boxes first, so chains keep
    going), never hands the opponent a box unless forced, and when
    forced gives away as few as possible. */
@@ -1064,6 +1101,7 @@ function cpuMove() {
 function newRound() {
   hidePerfect();
   if (matchOver) resetMatch();
+  applyHubBoardSize();
   initState();
   current = 1;
   gameOver = false;
@@ -1105,7 +1143,7 @@ document.getElementById("diffHard").addEventListener("click", function(){ setLev
    names + bands (Duckling/Explorer/Super Star for kids,
    Warm-Up/Showdown/Boss Mode for adults). Tuning each slot to its
    band happens at finalize time. If the shared file ever fails to
-   load, the buttons stay Easy/Medium/Hard. */
+   load, the buttons stay Easy/Normal/Hard. */
 var DOTS_DIFF_KEYS=["easy","medium","hard"];
 function hdApplyDots(){ try { if(window.HoloDifficulty) window.HoloDifficulty.relabelButtons(document, DOTS_DIFF_KEYS); } catch(e){} }
 hdApplyDots();
@@ -1123,7 +1161,7 @@ var WT_STEPS = [
     text:"Take turns claiming one empty edge each. You can't claim an edge that's already taken — and if you complete a box, you go again right away.",
     target:"board" },
   { tag:"Who you play", title:"Computer or pass the phone",
-    text:"Play against the computer — pick Easy, Medium or Hard — or pass the phone in 2 Players. Board sizes run 3×3, 4×4 or 5×5 boxes.",
+    text:"Play against the computer — pick Easy, Normal or Hard — or pass the phone in 2 Players. Board sizes run 3×3, 4×4 or 5×5 boxes.",
     target:"sizeRow" },
   { tag:"Winning", title:"Most boxes wins",
     text:"Most boxes at the end wins; equal boxes is a draw. First to 2 round wins takes the match, and your win streaks are tracked below the board.",
