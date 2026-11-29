@@ -1441,11 +1441,13 @@ a{color:var(--ha-cyan)}
 
    TURN STRUCTURE (a "move" = each player action that changes state):
    - The match is hub-created with state {phase:'deal', dealerUid:first,
-     handNo:0, difficulty}. FIRST = ACCEPTER (Pool/Bowling pattern): the
-     accepter deals the first hand, so the challenged player moves first.
+     handNo:0, difficulty}. FIRST = the row's xUid (Pool/Bowling pattern):
+     in a fresh challenge that is the accepter, in a rematch it is the
+     challenger (firstUid alternation) — the first dealer discards first.
    - Accept is game-side (Battleship pattern): the accepter's client generates
      the deck + deals 6 each + flips status to 'playing' (bUid may flip
-     waiting->playing). The accepter is the first dealer and discards first.
+     waiting->playing). The accepter deals the cards; the first dealer
+     (xUid) discards first.
    - Discard: BOTH players discard 2 into the crib (dealer first, then the
      non-dealer). The non-dealer's discard cuts the starter (next deck card)
      and his-heels scores at once; pegging then starts with the non-dealer
@@ -1693,32 +1695,40 @@ function cbOnGameOver(winner){
 }
 
 /* ---- deal / discard ---- */
-function cbDealLocal(){
+function cbDealLocal(dealer){
   var st = freshState();
   S = st; S.practice = false;
-  S.dealer = "you";
+  S.dealer = dealer || "you";
   S.handNo = (cbMatch && cbMatch.state && cbMatch.state.handNo ? cbMatch.state.handNo : 0) + 1;
   S.phase = "discard"; S.sel = []; S.crib = []; S.starter = null;
-  S.seq = []; S.pile = []; S.total = 0; S.turn = "you"; S.lastToPlay = null; S.busy = false;
+  S.seq = []; S.pile = []; S.total = 0; S.turn = S.dealer; S.lastToPlay = null; S.busy = false;
   S.deck = buildDeck();
   S.you = S.deck.splice(0,6); S.ai = S.deck.splice(0,6);
   S.youPeg = []; S.aiPeg = [];
   cbCountSteps = [];
   try{ els.countPanel.hidden = true; els.countSteps.innerHTML = ""; els.resultPanel.hidden = true; els.practicePanel.hidden = true; }catch(e){}
-  log("Hand #" + S.handNo + " — you deal. Pick 2 cards for the crib.");
-  say("Hand #" + S.handNo + " — pick 2 cards for the crib.");
-  coach("💡 It's YOUR crib: throw pairs, 5s, or cards that add to 15 — they score for you later.");
+  log("Hand #" + S.handNo + " — " + (S.dealer === "you" ? "you deal. Pick 2 cards for the crib." : cbOppName(cbMatch) + " deals first — wait for their discard."));
+  say("Hand #" + S.handNo + " — " + (S.dealer === "you" ? "pick 2 cards for the crib." : cbOppName(cbMatch) + " deals first."));
+  coach(S.dealer === "you" ? "💡 It's YOUR crib: throw pairs, 5s, or cards that add to 15 — they score for you later." : "💡 It's " + cbOppName(cbMatch) + "'s crib: throw cards that don't combine — no pairs, no 15s, no 5s if you can help it.");
   render();
 }
 function cbAccept(){
   var me = cbUid();
   if(!me || !cbMatch || cbMatch.status !== "waiting" || cbMatch.bUid !== me) return Promise.resolve(false);
   if(cbBusy) return Promise.resolve(false);
-  cbDealLocal(); // I am the accepter AND the first dealer: generate the deck + deal.
+  // The first turn goes to the row's xUid — in a fresh challenge that is me,
+  // in a rematch it may be the challenger (firstUid alternation: the hub sets
+  // firstUid to the finished match's oUid). The first dealer is the first to
+  // act (the dealer discards first), so the deal goes to firstUid too —
+  // otherwise the PATCHed match turn and the posted state's turnUid /
+  // dealerUid disagree and the Your-turn button / #endBar / room tiles break
+  // on ~half of rematches (the old code hard-coded turn: me here).
+  var firstUid = (cbMatch.xUid || me);
+  cbDealLocal(firstUid === me ? "you" : "ai"); // generate the deck + deal; firstUid deals hand #1.
   var now = Date.now();
-  var patch = { state: cbSerialize(), status: "playing", turn: me, updatedAt: now,
+  var patch = { state: cbSerialize(), status: "playing", turn: firstUid, updatedAt: now,
     lastMoveAt: now, lastMoveBy: me, lastMoveCell: -1,
-    history: ((cbMatch.history || []).slice(-19)).concat(["accepted — dealt hand #1"]),
+    history: ((cbMatch.history || []).slice(-19)).concat([firstUid === me ? "accepted — dealt hand #1" : "accepted — " + cbOppName(cbMatch) + " deals first"]),
     moves: (cbMatch.moves || 0) + 1 };
   cbBusy = true;
   return cbApi("PATCH", "/turnMatches/" + encodeURIComponent(cbMid), patch).then(function(out){
@@ -1726,7 +1736,7 @@ function cbAccept(){
     if(!out){ cbNeedUpdate(); return false; }
     cbApplyPatchLocally(patch);
     cbStartPoll();
-    say("Your deal — pick 2 cards for the crib.");
+    say(firstUid === me ? "Your deal — pick 2 cards for the crib." : "Accepted — " + cbOppName(cbMatch) + " deals first. Wait for their discard.");
     render(); cbRenderDuelChrome();
     return true;
   }).catch(function(){ cbBusy = false; cbNeedUpdate(); return false; });
@@ -1873,6 +1883,22 @@ function cbShowDuelEnd(){
   }catch(e){}
 }
 
+/* CRIBBAGE-NOTICE-FIX-2026-11-29 — notices use the Pool pfNotice /
+   Gomoku gmkNotice path: POST /users/<uid>/notifications with a type-'turn'
+   notice (title ≤120, body ≤600, createdAt, read:false). The old cbLeave /
+   cbNudge POSTed /dmInbox/<uid>/msgs.json through cbApi, which appends
+   ".json" — that URL ends msgs.json.json (a literal "msgs.json" child, not
+   "msgs"), and R3 has NO top-level /dmInbox rule at all, so those notices
+   were denied live and never landed. */
+function cbNotice(toUid, notice){
+  if(!toUid || !notice) return Promise.resolve(null);
+  var body = {type: String(notice.type || "turn").slice(0, 40), title: String(notice.title || "").slice(0, 120), body: String(notice.body || "").slice(0, 600), createdAt: Date.now(), read: false};
+  if(notice.link) body.link = String(notice.link).slice(0, 120);
+  if(notice.fromName) body.fromName = String(notice.fromName).slice(0, 60);
+  if(notice.fromUid) body.fromUid = String(notice.fromUid).slice(0, 80);
+  return cbApi("POST", "/users/" + encodeURIComponent(toUid) + "/notifications", body);
+}
+
 /* ---- leave / nudge ---- */
 function cbLeave(){
   if(!cbMatch || !cbMid) return Promise.resolve(false);
@@ -1882,7 +1908,7 @@ function cbLeave(){
   return cbApi("PATCH", "/turnMatches/" + encodeURIComponent(mid), {status: "left", winner: null, updatedAt: Date.now()}).then(function(r){
     if(r === null){ say("⚠️ That did not save — the new rules publish is still pending. Try again in a moment."); return false; }
     var opp = cbOppUid(m);
-    cbApi("POST", "/dmInbox/" + opp + "/msgs.json", {kind: "turn", from: me, to: opp, game: CB_GAME, matchId: mid, text: cbMyName() + " left your Cribbage duel.", link: "game:cribbage?match=" + mid, at: Date.now(), read: false});
+    cbNotice(opp, {type: "turn", title: "Cribbage duel ended", body: cbMyName() + " left your Cribbage duel.", link: "game:cribbage?match=" + mid, fromName: cbMyName(), fromUid: me});
     cbRestoreSolo();
     say("You left the duel.");
     return true;
@@ -1895,7 +1921,7 @@ function cbNudge(){
   try{ var last = parseInt(localStorage.getItem(key) || "0", 10); if(Date.now() - last < 10 * 60 * 1000) return Promise.resolve(false); }catch(e){}
   try{ localStorage.setItem(key, String(Date.now())); }catch(e){}
   var opp = cbOppUid(cbMatch);
-  return cbApi("POST", "/dmInbox/" + opp + "/msgs.json", {kind: "turn", from: me, to: opp, game: CB_GAME, matchId: cbMid, text: cbMyName() + " nudged you — your turn in Cribbage!", link: "game:cribbage?match=" + cbMid, at: Date.now(), read: false}).then(function(out){ return !!out; });
+  return cbNotice(opp, {type: "turn", title: "Your turn in Cribbage", body: cbMyName() + " is waiting for your move in Cribbage.", link: "game:cribbage?match=" + cbMid, fromName: cbMyName(), fromUid: me}).then(function(out){ return !!out; });
 }
 
 /* ---- duel chrome ---- */
