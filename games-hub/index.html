@@ -25588,6 +25588,14 @@ function renderTesterAuth(){
     if(!back) back = document.getElementById('gmStart');
     if(back) back.focus();
   }
+  /* HUB-CHALLENGE-OPEN-2026-11-29 (Holo 2026-11-29 08:25 Bowling 0★ "trying to replay and it doesnt start new game"): a picker challenge POSTs the match, but the menu is already closed and the hash challenge() sets (#game/<slug>) is a dead end — viewFromHash returns null for it and openBySlug runs only on popstate / page load — so the game never opened (empty box + "Challenge sent" toast). Same defect class the rematch flow already fixed (E5/E6: hash + direct holoOpenGame, menu flips to Continue duel). Do the same here: when the challenge promise lands with a new mid, open the game directly — openMenu renders "Continue duel vs <opp> — Waiting…" pre-selected (openMid already names the new match; __spMatchOpenMid was stamped by challenge() so openGame treats it as a match open), and START enters it via the duel-continue path. A challenge that returns no promise (Pool / Battleship / not signed in) is untouched; a failed send (null mid) leaves the menu closed and challenge()'s toast stands. */
+  function gmFpOpenAfterChallenge(p, slug){
+    if(!p || typeof p.then !== 'function') return;
+    p.then(function(_mid){
+      if(!_mid) return;
+      try { if(window.holoOpenGame) window.holoOpenGame(slug); } catch(e){}
+    });
+  }
   function gmFpChallenge(btn){
     var uid = btn.getAttribute('data-gmfp-uid') || '';
     var code = btn.getAttribute('data-gmfp-code') || '';
@@ -25599,8 +25607,8 @@ function renderTesterAuth(){
     if(uid){
       if(window.holoTurn && typeof window.holoTurn.challenge === 'function'){
         /* HUB-BOWLING-2026-11-27: a Bowling challenge carries the picked mode + the challenger's pop-up difficulty (D1, default Normal) as opts — the challenge() Bowling branch stores them in state. Other games keep the no-opts call. */
-        if(slug === 'bowling') window.holoTurn.challenge(uid, name, slug, { mode:gmFpBwMode || 'alternate-frames', difficulty:(typeof pendingDiff === 'string' && pendingDiff) ? pendingDiff : 'normal' });
-        else window.holoTurn.challenge(uid, name, slug);
+        if(slug === 'bowling') gmFpOpenAfterChallenge(window.holoTurn.challenge(uid, name, slug, { mode:gmFpBwMode || 'alternate-frames', difficulty:(typeof pendingDiff === 'string' && pendingDiff) ? pendingDiff : 'normal' }), slug);
+        else gmFpOpenAfterChallenge(window.holoTurn.challenge(uid, name, slug), slug);
       }
       else toast('Multiplayer is still loading — try again in a moment.');
       return;
@@ -25610,8 +25618,8 @@ function renderTesterAuth(){
       try {
         gmFpResolveUid(code).then(function(u){
           if(u && window.holoTurn && typeof window.holoTurn.challenge === 'function'){
-            if(slug === 'bowling') window.holoTurn.challenge(u, name, slug, { mode:gmFpBwMode || 'alternate-frames', difficulty:(typeof pendingDiff === 'string' && pendingDiff) ? pendingDiff : 'normal' }); /* HUB-BOWLING-2026-11-27 */
-            else window.holoTurn.challenge(u, name, slug);
+            if(slug === 'bowling') gmFpOpenAfterChallenge(window.holoTurn.challenge(u, name, slug, { mode:gmFpBwMode || 'alternate-frames', difficulty:(typeof pendingDiff === 'string' && pendingDiff) ? pendingDiff : 'normal' }), slug); /* HUB-BOWLING-2026-11-27 */
+            else gmFpOpenAfterChallenge(window.holoTurn.challenge(u, name, slug), slug);
           }
           else toast('That friend is only on this device — add them across devices to duel them.');
         });
