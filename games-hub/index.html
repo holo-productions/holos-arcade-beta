@@ -32949,10 +32949,19 @@ body.duel-music-on #rcBubble{bottom:64px}
     if(m.bUid === me) return { uid: m.aUid || '', name: oppName(m.aUid, m.aName) };
     return { uid: '', name: (m.name || 'Group room') };
   }
+  function roomWaitingStatus(m, me, mine, o){
+    /* ROOM-WAITING-STATUS-2026-11-29 (Holo 2026-11-29 09:50 "In game rooms when a game is waiting on the other person to accept put that in the status"): a waiting challenge names WHO has to accept — the challenger sees "Waiting for <opponent> to accept" (opponent's current Code Name, via matchOpp), the challenged player sees "Accept?". Playing matches keep "Your turn" / "Waiting on other player". The gold your-turn highlight (mine) is unchanged. */
+    if(m && m.status === 'waiting'){
+      if(m.bUid === me) return 'Accept?';
+      if(m.aUid === me) return 'Waiting for ' + (o && o.name ? o.name : 'your friend') + ' to accept';
+      return 'Waiting on other player'; /* group room — neither side is me */
+    }
+    return mine ? 'Your turn' : 'Waiting on other player';
+  }
   function matchTileHtml(mid, m, me){
     var o = matchOpp(m, me);
     var mine = matchMine(m, me);
-    var status = mine ? 'Your turn' : 'Waiting on other player';
+    var status = roomWaitingStatus(m, me, mine, o);
     /* CONSOLIDATION 2026-11-27 (grouped Rooms + room-names composition rule): the tile title comes from roomDisplayName() — a renamed room shows its custom name, with roomSubName() ("Game vs Opponent") as the sub-line; an unrenamed room shows "Game vs Opponent" exactly as before. */
     var h = '<div class="nextmove-tile-wrap"><button type="button" class="nextmove-tile' + (mine ? ' your-turn' : '') + '" role="listitem" data-room-open="' + esc(mid) + '"><b>' + esc(roomDisplayName(m, me)) + '</b>' + (roomSubName(m, me) ? '<span class="nextmove-game">' + esc(roomSubName(m, me)) + '</span>' : '') + '<span class="nextmove-status' + (mine ? ' mine' : '') + '">' + status + '</span><span class="nextmove-play">▶ Open room</span></button>';
     /* ROOM-CHAT-2026-11-26: per-room chat — the Chat button is a SIBLING of the tile button (a tile is a single <button>, so a button cannot nest inside it). */
@@ -32974,7 +32983,7 @@ body.duel-music-on #rcBubble{bottom:64px}
     /* Returns [{ key, uid, name, mine, latest, games:[{ slug, title, tiles:[{ html, mine, at }] }] }]. Opponents sort mine-first then latest; games sort mine-first then latest; tiles sort mine-first then updatedAt desc. */
     var byKey = {}, order = [];
     function grp(key, uid, name){
-      if(!byKey[key]){ byKey[key] = { key:key, uid:uid, name:name, mine:false, latest:0, games:{} }; order.push(byKey[key]); }
+      if(!byKey[key]){ byKey[key] = { key:key, uid:uid, name:name, mine:false, waitMe:false, waitThem:false, latest:0, games:{} }; order.push(byKey[key]); }
       return byKey[key];
     }
     function addTile(g, slug, html, mine, at){
@@ -32992,7 +33001,13 @@ body.duel-music-on #rcBubble{bottom:64px}
       if(!m || (m.status !== 'playing' && m.status !== 'waiting')) return;
       var o = matchOpp(m, me);
       var key = o.uid ? ('uid:' + o.uid) : ('group:' + mid);
-      addTile(grp(key, o.uid, o.name), m.game || 'tic-tac-toe', matchTileHtml(mid, m, me), matchMine(m, me), m.updatedAt || 0);
+      var g = grp(key, o.uid, o.name);
+      /* ROOM-WAITING-STATUS: the opponent-group tile shows the same waiting status as the per-game tile — "Accept?" when any of their games needs my accept, "Waiting for <name> to accept" when any is waiting on them. */
+      if(m.status === 'waiting'){
+        if(m.bUid === me) g.waitMe = true;
+        else if(m.aUid === me) g.waitThem = true;
+      }
+      addTile(g, m.game || 'tic-tac-toe', matchTileHtml(mid, m, me), matchMine(m, me), m.updatedAt || 0);
     });
     Object.keys(registry).forEach(function(code){
       var e = registry[code];
@@ -33137,7 +33152,8 @@ body.duel-music-on #rcBubble{bottom:64px}
         var n = 0, names = [];
         g.games.forEach(function(gg){ n += gg.tiles.length; if(names.indexOf(gg.title) === -1) names.push(gg.title); });
         var label = n + (n === 1 ? ' game' : ' games') + (names.length ? ' · ' + names.join(', ') : '');
-        var status = g.mine ? 'Your turn' : 'Waiting on other player';
+        /* ROOM-WAITING-STATUS: same waiting wording as the per-game tile — "Accept?" wins over "Your turn" when a challenge needs my accept; a group waiting only on them names them. */
+        var status = g.waitMe ? 'Accept?' : (g.mine ? 'Your turn' : (g.waitThem ? 'Waiting for ' + g.name + ' to accept' : 'Waiting on other player'));
         items += '<div class="nextmove-tile-wrap"><button type="button" class="nextmove-tile' + (g.mine ? ' your-turn' : '') + '" role="listitem" data-rooms-opp="' + esc(g.key) + '"><b>' + esc(g.name) + '</b><span class="nextmove-status' + (g.mine ? ' mine' : '') + '">' + status + '</span><span class="nextmove-date">' + esc(label) + '</span><span class="nextmove-play">▶ See games</span></button></div>';
       });
       if(items){
@@ -33511,7 +33527,14 @@ body.rc-dock-on #notifyPopups{bottom:448px}
     try { if(window.holoTurn && typeof window.holoTurn.statusText === 'function') return window.holoTurn.statusText(m, me); } catch(e){}
     if(!m) return '';
     if(m.status === 'playing') return (m.turn === me) ? 'Your turn' : 'Waiting on opponent';
-    if(m.status === 'waiting') return (m.bUid === me) ? 'Accept?' : 'Waiting to be accepted';
+    if(m.status === 'waiting'){
+      if(m.bUid === me) return 'Accept?';
+      /* ROOM-WAITING-STATUS: the fallback (holoTurn.statusText unavailable) names the opponent, same as the tile — current Code Name when the friends list has it, else the stored match name. */
+      var o = oppOf(m, me);
+      var nm = (o && o.name) ? o.name : 'your friend';
+      try { if(typeof friendName === 'function'){ var live = friendName(o.uid); if(live && live !== 'Tester') nm = live; } } catch(e){}
+      return 'Waiting for ' + nm + ' to accept';
+    }
     return m.status || '';
   }
 
