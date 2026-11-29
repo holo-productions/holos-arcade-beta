@@ -6576,6 +6576,11 @@ setTimeout(function(){
           <span class="gm-settings-label">Settings — who is playing</span>
           <div class="gm-diff-row" id="gmModeRow" role="group" aria-label="Who is playing"></div>
         </div>
+        <!-- Rematch settings step (2026-11-28): Bowling's duel mode (Alternate frames / Full game each) is picked in the friend picker for a fresh duel, but a rematch has no picker — so the mode row lives on the main card in rematch mode only, pre-filled with the finished match's mode. -->
+        <div class="gm-settings" id="gmRematchMode" hidden>
+          <span class="gm-settings-label">Duel mode</span>
+          <div class="gm-diff-row" id="gmRematchModeRow" role="group" aria-label="Duel mode"></div>
+        </div>
         <div class="gm-row">
           <button class="gm-tier2" id="gmPractice" type="button">🎓 Practice</button>
           <button class="gm-tier2" id="gmHow" type="button">How to play</button>
@@ -10263,6 +10268,8 @@ setTimeout(function(){
   document.addEventListener('keydown', function(e){
     if(e.key !== 'Escape' || player.hidden) return;
     if(!$('tutOverlay').hidden){ closeTut(); return; }
+    /* REMATCH-DIRECT-2026-11-28 (E4b): Escape with the start menu open is a dismissal — go through the pop-up's exitMenu (clears the rematch context) instead of closePlayer, which would leave __gmRematch lingering into the next menu open. */
+    if(window.gmExitMenu){ var _gm = document.getElementById('gameMenu'); if(_gm && !_gm.hidden){ window.gmExitMenu(); return; } }
     closePlayer();
   });
   document.querySelectorAll('[data-game]').forEach(function(b){
@@ -25302,6 +25309,57 @@ function renderTesterAuth(){
     else line = 'Waiting on ' + opp;
     return { mid:mid, match:m, opp:opp, line:line };
   }
+  /* HUB-REMATCH-DIRECT-2026-11-28 (Holo 2026-11-28 18:18 + 18:24: rematch goes straight to the same player in the room, with the settings editable first): clicking Rematch opens this pop-up in rematch mode instead of challenging at once. window.__gmRematch carries the finished match's context (set by the turn module's rematch() or the Pool rooms Rematch handler, then a hash navigation to the game). The opponent is locked (no Solo / 2 Players choice, no friend picker); difficulty + Bowling duel mode are editable, pre-filled with the finished match's settings. START ("Send rematch") sends one challenge with the picked settings; the rematch starts if they accept; difficulty is locked once the duel starts. First turn alternates (firstUid = the finished match's oUid). One click = one challenge: START is disabled while the send is in flight. */
+  var gmRematchBwMode = 'alternate-frames', gmRematchSending = false;
+  function gmRematchCtx(){
+    var c = null;
+    try { c = window.__gmRematch || null; } catch(e){ c = null; }
+    if(!c || c.game !== currentSlug || !c.oppUid){ if(c && c.game !== currentSlug){ try { window.__gmRematch = null; } catch(e){} } return null; }
+    return c;
+  }
+  function gmRematchClear(){ try { window.__gmRematch = null; } catch(e){} }
+  function gmRematchPrefillDiff(ctx){
+    var cfg = GM_DIFFS[currentSlug];
+    if(!cfg || !gmDiffRow) return;
+    var want = null;
+    if(ctx && ctx.difficulty && cfg.opts.some(function(o){ return o[0] === ctx.difficulty; })) want = ctx.difficulty;
+    if(!want) return; /* no match-carried difficulty — keep the stored key value renderGmSettings already picked */
+    pendingDiff = want;
+    gmDiffRow.querySelectorAll('.gm-diff-btn').forEach(function(x){
+      var on = x.getAttribute('data-gm-diff') === want;
+      x.classList.toggle('active', on); x.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    try { renderGmBest(); } catch(e){}
+  }
+  function gmRematchSyncBwMode(){
+    var wrap = document.getElementById('gmRematchMode'), row = document.getElementById('gmRematchModeRow');
+    if(!wrap || !row) return;
+    var ctx = gmRematchCtx();
+    if(!ctx || currentSlug !== 'bowling'){ wrap.hidden = true; row.innerHTML = ''; return; }
+    wrap.hidden = false;
+    if(row.children.length !== 2){
+      row.innerHTML = '';
+      [['alternate-frames','Alternate frames','Take turns — one frame each. Highest total after 10 frames wins.'],['full-game-each','Full game each','Each bowls a full game. Highest total wins.']].forEach(function(o){
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'gm-diff-btn';
+        var _lb = document.createElement('span'); _lb.textContent = o[1]; b.appendChild(_lb);
+        var _sm = document.createElement('small'); _sm.textContent = o[2]; b.appendChild(_sm);
+        b.setAttribute('data-gm-bw-mode', o[0]);
+        b.addEventListener('click', function(){
+          gmRematchBwMode = o[0];
+          row.querySelectorAll('.gm-diff-btn').forEach(function(x){
+            var on = x === b; x.classList.toggle('active', on); x.setAttribute('aria-pressed', on ? 'true' : 'false');
+          });
+        });
+        row.appendChild(b);
+      });
+    }
+    if(ctx.mode === 'full-game-each' || ctx.mode === 'alternate-frames') gmRematchBwMode = ctx.mode;
+    row.querySelectorAll('.gm-diff-btn').forEach(function(x){
+      var on = x.getAttribute('data-gm-bw-mode') === gmRematchBwMode;
+      x.classList.toggle('active', on); x.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
   function renderGmModes(){
     var cfg = GM_MODES[currentSlug];
     if(!cfg || !gmModeSettings){ if(gmModeSettings) gmModeSettings.hidden = true; if(gmModeRow) gmModeRow.innerHTML = ''; return; } /* DIFFICULTY-POPUP-2026-11-27: clear the row when hiding, so stale buttons from the previous game do not linger in the hidden DOM. */
@@ -25312,6 +25370,33 @@ function renderTesterAuth(){
     try { cur = localStorage.getItem(cfg.key); } catch(e){ cur = null; }
     if(!cur || !cfg.opts.some(function(o){ return o[0] === cur; })) cur = cfg.def;
     /* Duel-continue (2026-11-28): a handed-in duel is the primary path — prepend a "Continue duel" option, pre-selected, ahead of Solo / 2 Players. It is an action like 'duel', never stored: it writes no mode key and sets no mode-changed reload. */
+    /* Rematch mode (see the rematch-mode comment above gmRematchCtx): the opponent is locked — no Solo / 2 Players choice, no friend picker. One locked option, pre-selected. Practice is off (a duel has no practice). */
+    var _rm = gmRematchCtx();
+    gmRematchSending = false; /* a fresh rematch menu means no send is in flight for this context */
+    if(_rm){
+      gmRematchPrefillDiff(_rm);
+      try { var _rmLb = gmModeSettings.querySelector('.gm-settings-label'); if(_rmLb) _rmLb.textContent = 'Rematch vs ' + _rm.oppName; } catch(e){}
+      try { if(window.holoPractice && typeof window.holoPractice.set === 'function') window.holoPractice.set(currentSlug, false); } catch(e){}
+      try { syncGmPractice(); } catch(e){}
+      if(gmPractice) gmPractice.hidden = true; /* AFTER syncGmPractice — it resets the button's visibility from the practice state, which would un-hide it */
+      gmModeRow.innerHTML = '';
+      (function(){
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'gm-diff-btn active';
+        var _lb = document.createElement('span'); _lb.textContent = '\u{1F504} Rematch'; b.appendChild(_lb);
+        var _sm = document.createElement('small'); _sm.textContent = 'vs ' + _rm.oppName + ' — same room'; b.appendChild(_sm);
+        b.setAttribute('data-gm-mode', 'rematch');
+        b.setAttribute('aria-pressed', 'true');
+        b.addEventListener('click', function(){ /* locked — the opponent cannot change */ });
+        gmModeRow.appendChild(b);
+      })();
+      gmRematchSyncBwMode();
+      try { if(gmStart) gmStart.textContent = 'Send rematch'; } catch(e){}
+      return;
+    }
+    try { var _rmw = document.getElementById('gmRematchMode'); if(_rmw) _rmw.hidden = true; } catch(e){}
+    try { if(gmStart) gmStart.textContent = 'START'; } catch(e){}
+    if(gmPractice) gmPractice.hidden = !GM_PRACTICE[currentSlug];
     var _duel = gmOpenDuel();
     if(_duel) cur = 'duel-open';
     gmModeRow.innerHTML = '';
@@ -25700,6 +25785,7 @@ function renderTesterAuth(){
     /* HUB-2PLAYER-FRIEND-PICKER-2026-11-27: always open on the main menu card (a previous picker session may have left it hidden). HUB-2PLAYER-PANEL-FIX-2026-11-27: the 2-player panel is hidden here too. */
     try { var _fp = document.getElementById('gmFriendPicker'); if(_fp) _fp.hidden = true; var _tp = document.getElementById('gmTwoPlayerPanel'); if(_tp) _tp.hidden = true; var _mc = document.getElementById('gmMainCard'); if(_mc) _mc.hidden = false; } catch(e){}
     if(gmPractice) gmPractice.hidden = !GM_PRACTICE[currentSlug];
+    if(gmPractice && gmRematchCtx()) gmPractice.hidden = true; /* rematch mode: a duel has no practice */
     /* GM-STORE-2026-11-22: Store shows for Prize Wheel only. */
     var gmRow = (gmHow && gmHow.closest) ? gmHow.closest('.gm-row') : null;
     if(gmRow) gmRow.style.display = (gmPractice && gmPractice.hidden && gmHow.hidden && gmRules.hidden) ? 'none' : '';
@@ -25721,9 +25807,11 @@ function renderTesterAuth(){
   }
   /* GAME-START-POPUP-2026-11-27: dismissing the start menu means leaving the game — the player would otherwise sit empty with an unloaded game. closeMenu() (hide only) stays for startGame / tapInGame. */
   function exitMenu(){
+    gmRematchClear(); /* abandoning the rematch menu sends nothing — the context must not linger into a later menu open */
     closeMenu();
     if(window.holoClosePlayer) window.holoClosePlayer();
   }
+  window.gmExitMenu = exitMenu; /* E4b: the player-level Escape handler dismisses via the pop-up's exit path, so abandoning clears the rematch context (exposed here, inside the pop-up IIFE that owns exitMenu) */
   /* GAME-START-POPUP-2026-11-27: Practice is a toggle in the pop-up — sync the button's pressed state + gold highlight from the openGame scope's wantPractice flag. */
   function syncGmPractice(){
     if(!gmPractice) return;
@@ -25735,6 +25823,55 @@ function renderTesterAuth(){
     /* HUB-PHONE-BUTTONS-FULLSCREEN-2026-11-28: auto-fullscreen on START (Holo 2026-11-28 11:58) — first, while this is still the real tap gesture. Best-effort, never blocks the start. */
     try { if(window.holoRequestGameFullscreen) window.holoRequestGameFullscreen(); } catch(e){}
     var btn = currentBtn;
+    /* Rematch send (see the rematch-mode comment above gmRematchCtx): START is the confirm — it sends ONE challenge to the locked opponent with the picked settings. The menu stays open until the challenge lands, then flips to Continue duel for the new waiting match (the duel-continue path enters it). START is disabled while sending, so a second tap cannot send a second challenge. How to play / Rules / Feedback also run through startGame, so they send the rematch too — the same as a normal start, where they start the game. */
+    var _rmSend = null;
+    try { _rmSend = gmRematchCtx(); } catch(e){ _rmSend = null; }
+    if(_rmSend && gmRematchSending){ return; } /* a send is already in flight — ignore the extra tap */
+    if(_rmSend){
+      gmRematchSending = true;
+      try { if(gmStart){ gmStart.disabled = true; gmStart.textContent = 'Sending\u2026'; } } catch(e){}
+      var _rmDiffCfg = GM_DIFFS[currentSlug];
+      var _rmDiff = (typeof pendingDiff === 'string' && pendingDiff) ? pendingDiff : null;
+      if(_rmDiffCfg && _rmDiff){ try { gmDiffWrite(_rmDiffCfg, _rmDiff); } catch(e){} }
+      try { if(window.holoPractice && typeof window.holoPractice.set === 'function') window.holoPractice.set(currentSlug, false); } catch(e){}
+      try { syncGmPractice(); } catch(e){}
+      var _rmCtx = _rmSend;
+      gmRematchClear();
+      if(currentSlug === '8-ball-pool' && window.holoRooms && typeof window.holoRooms.challengePool === 'function'){
+        try { window.holoRooms.challengePool(_rmCtx.oppUid, _rmCtx.oppName, undefined, _rmCtx.firstUid); } catch(e){}
+        closeMenu();
+        try { toast('Rematch sent to ' + _rmCtx.oppName + '!'); } catch(e){}
+        try { if(window.holoShowView) window.holoShowView('rooms'); } catch(e){}
+        gmRematchSending = false;
+        try { if(gmStart){ gmStart.disabled = false; gmStart.textContent = 'START'; } } catch(e){}
+        return;
+      }
+      if(currentSlug === 'battleship' && window.holoTurn && typeof window.holoTurn.handIntoBattleship === 'function'){
+        try { window.holoTurn.handIntoBattleship({ type:'rematch', rematchOf:_rmCtx.ofMid, firstUid:_rmCtx.firstUid, oppUid:_rmCtx.oppUid, oppName:_rmCtx.oppName, opts:_rmCtx.series || null }); } catch(e){}
+        closeMenu();
+        gmRematchSending = false;
+        try { if(gmStart){ gmStart.disabled = false; gmStart.textContent = 'START'; } } catch(e){}
+        return;
+      }
+      var _rmOpts = {};
+      if(currentSlug === 'bowling'){ _rmOpts = { mode:(gmRematchBwMode || 'alternate-frames'), difficulty:_rmDiff || 'normal', firstUid:_rmCtx.firstUid }; }
+      else if(currentSlug === 'monster-match'){ _rmOpts = { mode:_rmCtx.mode || 'same-board', difficulty:_rmDiff || 'medium', firstUid:_rmCtx.firstUid }; }
+      else { _rmOpts = { firstUid:_rmCtx.firstUid }; } /* TTT / RPS / other turn games: firstUid carries the alternation (challenge() honours it); difficulty is the native key, written above */
+      var _rmCh = null;
+      try { _rmCh = (window.holoTurn && typeof window.holoTurn.challenge === 'function') ? window.holoTurn.challenge(_rmCtx.oppUid, _rmCtx.oppName, currentSlug, _rmOpts) : null; } catch(e){ _rmCh = null; }
+      if(_rmCh && typeof _rmCh.then === 'function'){
+        _rmCh.then(function(_newMid){
+          gmRematchSending = false;
+          try { if(gmStart){ gmStart.disabled = false; } } catch(e){}
+          if(!_newMid) return; /* send failed — challenge() already toasted; menu stays in rematch mode for a retry */
+          try { renderGmModes(); renderGmBest(); } catch(e){}
+        });
+      } else {
+        gmRematchSending = false;
+        try { if(gmStart){ gmStart.disabled = false; gmStart.textContent = 'Send rematch'; } } catch(e){}
+      }
+      return;
+    }
     /* Duel-continue (2026-11-28): START with "Continue duel" selected enters the handed-in duel. Stamp the match-open flag so openGame treats this as a match open (it exempts the match-view close and clears the solo flags); do NOT set __holoHubStart, so lazyFrame does not reload the frame that already holds the duel; gmModeChanged stays false, so the src is not stripped; skip applyPendingDiff (the match's difficulty is locked). The card click still fires, so the play-count hooks run as on a real start. If the duel closed since the menu rendered, fall through to the normal start. */
     var _duelStart = null;
     try {
@@ -25746,8 +25883,32 @@ function renderTesterAuth(){
       try { window.__spMatchOpenMid = _duelStart.mid; } catch(e){}
       window.__holoDirectStart = true;
       closeMenu();
-      if(btn) btn.click();
-      else if(window.holoOpenGame) window.holoOpenGame(currentSlug);
+      /* REMATCH-DIRECT (2026-11-28): a rematch enters here with a fresh frame — the duel was never handed in and openMid still names the finished match. Point the hub state at the duel being entered (render() only rewrites #turnPlay in place; the menu is already closed). */
+      try { if(window.holoTurn && typeof window.holoTurn.open === 'function' && window.holoTurn.matches && window.holoTurn.matches()[_duelStart.mid]) window.holoTurn.open(_duelStart.mid); } catch(e){}
+      /* Re-save this game's room-resume key so a fresh frame boots into the duel (openMenu cleared it at menu-open). RPS has no hand-in — the key is its only join path. Pool also needs pool8_mode='friend' for pfBoot. */
+      try {
+        var _rmKeyMap = { 'bowling':['bowling.duel.match'], 'rock-paper-scissors':['rps_friend_match'], 'battleship':['bs_friend_match'], '8-ball-pool':['pool8_friend_match'] };
+        var _rk = _rmKeyMap[currentSlug];
+        if(_rk) _rk.forEach(function(k){ try { localStorage.setItem(k, _duelStart.mid); } catch(e){} });
+        if(currentSlug === '8-ball-pool'){ try { localStorage.setItem('pool8_mode', 'friend'); } catch(e){} }
+      } catch(e){}
+      /* Hand the duel into the frame when it does not already hold it. Bowling's hand-in clicks the card itself (converge poll included); MM's only arms the post, so the card click below still runs. */
+      var _handed = false;
+      try {
+        if(currentSlug === 'bowling' && window.holoTurn && typeof window.holoTurn.handIntoBowling === 'function'){
+          var _bfr = document.getElementById('bowlingFrame'), _bcur = null;
+          try { if(_bfr && _bfr.contentWindow && _bfr.contentWindow.holoBowling) _bcur = _bfr.contentWindow.holoBowling.matchId(); } catch(e){}
+          if(_bcur !== _duelStart.mid){ window.holoTurn.handIntoBowling({ mid:_duelStart.mid }); _handed = true; }
+        } else if(currentSlug === 'monster-match' && window.holoTurn && typeof window.holoTurn.handIntoMM === 'function'){
+          var _mfr = document.getElementById('monster-matchFrame'), _mcur = null;
+          try { if(_mfr && _mfr.contentWindow && _mfr.contentWindow.__mm && _mfr.contentWindow.__mm.duel && _mfr.contentWindow.__mm.duel.game) _mcur = _mfr.contentWindow.__mm.duel.game.mid || null; } catch(e){}
+          if(_mcur !== _duelStart.mid) window.holoTurn.handIntoMM({ mid:_duelStart.mid });
+        }
+      } catch(e){}
+      if(!_handed){
+        if(btn) btn.click();
+        else if(window.holoOpenGame) window.holoOpenGame(currentSlug);
+      }
       return;
     }
     closeMenu();
@@ -30326,9 +30487,9 @@ body.duel-music-on #rcBubble{bottom:64px}
     }
     if(!isMutualFriend(uid)){ toast('You can only challenge a friend — add them first.'); return; }
     if(!rateOk()){ toast('Slow down a little — too many challenges at once.'); return; }
-    isBlockedWith(uid).then(function(blocked){
-      if(blocked){ toast('You cannot challenge this tester right now.'); return; }
-      myName().then(function(myN){
+    return isBlockedWith(uid).then(function(blocked){
+      if(blocked){ toast('You cannot challenge this tester right now.'); return null; }
+      return myName().then(function(myN){
         var now = Date.now();
         var gSlug = gameSlug || 'tic-tac-toe';
         var gName = 'Tic Tac Toe';
@@ -30378,22 +30539,24 @@ body.duel-music-on #rcBubble{bottom:64px}
            either side can create it. The hub never renders a board
            for RPS (see openHtml): the game is the playable surface. */
         var wins0 = {}; wins0[me] = 0; wins0[uid] = 0;
+        /* Rematch settings step (2026-11-28): a rematch passes the finished match's second player as firstUid (standing alternation rule), mirroring the Bowling branch and challengePool H4. A fresh challenge passes no firstUid, so first is the challenger exactly as before. */
+        var cfFirst = (opts && opts.firstUid) || me, cfSecond = (cfFirst === me) ? uid : me;
         /* HUB-BOWLING-2026-11-27: the Bowling match shape (see E4a) — xUid/oUid are the first/second bowler (accepter first), board is the 42-number roll record, state carries mode + difficulty + frame + lastFrame. Room name + turn timer ride on the record via the ROOM-NAMES block below (same as the other games). */
         var match = (gSlug === 'bowling')
           ? { game:gSlug, aUid:me, bUid:uid, aName:myN, bName:String(name || friendName(uid)), xUid:bwFirst, oUid:bwSecond, board:bwBoard, turn:bwFirst, status:'waiting', winner:null, name:'Bowling duel', lastMoveAt:0, lastMoveBy:'', lastMoveCell:-1, history:[], moves:0, state:{ mode:bwMode, difficulty:bwDiff, frame:1, lastFrame:null }, createdAt:now, updatedAt:now }
           : (gSlug === 'monster-match')
-          ? { game:gSlug, aUid:me, bUid:uid, aName:myN, bName:String(name || friendName(uid)), xUid:me, oUid:uid, board:(mmState && mmState.deck) || [], turn:me, status:'waiting', winner:null, lastMoveAt:0, lastMoveBy:'', lastMoveCell:-1, history:[], moves:0, state:mmState, createdAt:now, updatedAt:now }
+          ? { game:gSlug, aUid:me, bUid:uid, aName:myN, bName:String(name || friendName(uid)), xUid:cfFirst, oUid:cfSecond, board:(mmState && mmState.deck) || [], turn:cfFirst, status:'waiting', winner:null, lastMoveAt:0, lastMoveBy:'', lastMoveCell:-1, history:[], moves:0, state:mmState, createdAt:now, updatedAt:now }
           : (gSlug === 'rock-paper-scissors')
-          ? { game:gSlug, aUid:me, bUid:uid, aName:myN, bName:String(name || friendName(uid)), xUid:me, oUid:uid, board:[], turn:me, status:'waiting', winner:null, lastMoveAt:0, lastMoveBy:'', lastMoveCell:-1, history:[], moves:0, state:{ round:1, first:me, need:3, bestOf:5, wins:wins0, picks:{}, lastResult:null }, createdAt:now, updatedAt:now }
-          : { game:gSlug, aUid:me, bUid:uid, aName:myN, bName:String(name || friendName(uid)), xUid:me, oUid:uid, board:['','','','','','','','',''], turn:me, status:'waiting', winner:null, lastMoveAt:0, lastMoveBy:'', lastMoveCell:-1, history:[], moves:0, createdAt:now, updatedAt:now };
+          ? { game:gSlug, aUid:me, bUid:uid, aName:myN, bName:String(name || friendName(uid)), xUid:cfFirst, oUid:cfSecond, board:[], turn:cfFirst, status:'waiting', winner:null, lastMoveAt:0, lastMoveBy:'', lastMoveCell:-1, history:[], moves:0, state:{ round:1, first:cfFirst, need:3, bestOf:5, wins:wins0, picks:{}, lastResult:null }, createdAt:now, updatedAt:now }
+          : { game:gSlug, aUid:me, bUid:uid, aName:myN, bName:String(name || friendName(uid)), xUid:cfFirst, oUid:cfSecond, board:['','','','','','','','',''], turn:cfFirst, status:'waiting', winner:null, lastMoveAt:0, lastMoveBy:'', lastMoveCell:-1, history:[], moves:0, createdAt:now, updatedAt:now };
         /* ROOM-NAMES-SETTINGS-2026-11-27: the host names the room at creation (optional) + sets the turn timer. Stored on the match record so both players read it from the same cache. */
         try {
           var rs2 = (window.holoRooms && window.holoRooms.roomSettings) ? window.holoRooms.roomSettings : null;
           if(rs2 && mmOpts.roomName){ var rn2 = rs2.cleanName(mmOpts.roomName); if(rn2) match.name = rn2; }
           if(mmOpts.turnTimerMin && [15, 60, 360, 1440].indexOf(mmOpts.turnTimerMin) !== -1) match.turnTimerMin = mmOpts.turnTimerMin;
         } catch(e){}
-        api('POST', '/turnMatches', match).then(function(r){
-          if(!r || !r.name){ toast('Turn-based needs one more Arcade update — the new rules publish is still pending.'); return; }
+        return api('POST', '/turnMatches', match).then(function(r){
+          if(!r || !r.name){ toast('Turn-based needs one more Arcade update — the new rules publish is still pending.'); return null; }
           var mid = r.name;
           api('PUT', '/users/' + encodeURIComponent(me) + '/turnMatches/' + encodeURIComponent(mid), true);
           api('PUT', '/users/' + encodeURIComponent(uid) + '/turnMatches/' + encodeURIComponent(mid), true);
@@ -30410,7 +30573,7 @@ body.duel-music-on #rcBubble{bottom:64px}
             try { window.__spMatchOpenMid = mid; } catch(e){} /* START-POPUP-FIX-2026-11-27: a fresh rematch opens by hash — stamp the match-open flag before navigating. */
             toast('Rematch started! ' + (name || friendName(uid)) + ' goes first.');
             try { location.hash = '#game/' + gSlug; } catch(e){}
-            return;
+            return mid;
           }
           /* MM-DUEL-2026-11-26: the invite names the mode in plain words, so the friend knows what they are accepting. */
           var inviteBody = myN + ' challenged you to ' + gName + '.';
@@ -30424,6 +30587,7 @@ body.duel-music-on #rcBubble{bottom:64px}
           try { window.__spMatchOpenMid = mid; } catch(e){} /* START-POPUP-FIX-2026-11-27: a fresh challenge opens by hash — stamp the match-open flag before navigating. */
           toast('Challenge sent to ' + (name || friendName(uid)) + '!');
           try { location.hash = '#game/' + gSlug; } catch(e){}
+          return mid;
         });
       });
     });
@@ -30509,30 +30673,39 @@ body.duel-music-on #rcBubble{bottom:64px}
     /* MM-DUEL-2026-11-26: a Monster Match rematch keeps the mode. Beat my
        score hands the old match into the game (a fresh solo round first,
        the challenge auto-sends on the win); Same board and Take turns
-       re-challenge from the hub with a fresh deck. */
+       open the rematch settings pop-up instead (mode + difficulty
+       pre-filled, editable before the challenge goes out). */
     if(m.game === 'monster-match'){
       var mmMode = (m.state && m.state.mode) || 'same-board';
       if(mmMode === 'beat-score'){
         handIntoMM({ mid:mid, type:'rematch' });
         return;
       }
-      challenge(opp.uid, opp.name, 'monster-match', { mode:mmMode, difficulty:(m.state && m.state.difficulty) || 'medium' });
+      gmStartRematch({ ofMid:mid, game:'monster-match', oppUid:opp.uid, oppName:opp.name, firstUid:m.oUid, mode:mmMode, difficulty:(m.state && m.state.difficulty) || null });
       return;
     }
-    /* HUB-BATTLESHIP-2026-11-27: a Battleship rematch is placed-first again — the game file creates a NEW row after the player places a fresh fleet. Hand the rematch context to the game: firstUid is the finished match's oUid (whoever went second goes first now — the standing alternation rule), and a series rides forward when the finished match had one (state.series). The game file's bsOpenRematch reads all of these from the holo-bs-rematch message (unlike the challenge handler, which drops opts/firstUid — v1 is single-duel only). */
+    /* HUB-BATTLESHIP-2026-11-27: a Battleship rematch is placed-first again — the game file creates a NEW row after the player places a fresh fleet. The settings pop-up opens first (difficulty editable, pre-filled from the stored key); confirming hands the rematch context to the game: firstUid is the finished match's oUid (whoever went second goes first now — the standing alternation rule), and a series rides forward when the finished match had one (state.series). */
     if(m.game === 'battleship'){
       var bsSeries = (m.state && m.state.series) ? { series:m.state.series } : null;
-      handIntoBattleship({ type:'rematch', rematchOf:mid, firstUid:m.oUid, oppUid:opp.uid, oppName:opp.name, opts:bsSeries });
-      bsWatchChallenge(opp.uid, opp.name);
+      gmStartRematch({ ofMid:mid, game:'battleship', oppUid:opp.uid, oppName:opp.name, firstUid:m.oUid, mode:null, difficulty:null, series:bsSeries });
       return;
     }
-    /* HUB-BOWLING-2026-11-27: a Bowling rematch keeps the finished match's mode + difficulty, and firstUid is the finished match's oUid (whoever bowled second goes first now — the standing alternation rule, in both modes). The hub POSTs the new row (like a fresh challenge); the game file's in-game Rematch button posts the same shape from its side. */
+    /* Rematch settings step (2026-11-28): a Bowling rematch keeps the finished match's mode + difficulty as the pre-fill, and firstUid is the finished match's oUid (whoever bowled second goes first now — the standing alternation rule, in both modes). The settings pop-up opens first; confirming POSTs the new row (like a fresh challenge). */
     if(m.game === 'bowling'){
-      challenge(opp.uid, opp.name, 'bowling', { mode:(m.state && m.state.mode) || 'alternate-frames', difficulty:(m.state && m.state.difficulty) || 'normal', firstUid:m.oUid });
+      gmStartRematch({ ofMid:mid, game:'bowling', oppUid:opp.uid, oppName:opp.name, firstUid:m.oUid, mode:(m.state && m.state.mode) || 'alternate-frames', difficulty:(m.state && m.state.difficulty) || null });
       return;
     }
-    challenge(opp.uid, opp.name, m.game);   /* RPS-TURN-GAMES-2026-11-25: a rematch re-challenges the SAME game (was Tic Tac Toe always). */
+    /* RPS-TURN-GAMES-2026-11-25: a rematch re-challenges the SAME game (was Tic Tac Toe always) — now via the rematch settings pop-up, opponent locked, settings editable first. */
+    gmStartRematch({ ofMid:mid, game:m.game, oppUid:opp.uid, oppName:opp.name, firstUid:m.oUid, mode:null, difficulty:null });
   }
+  /* Rematch settings step (2026-11-28): open the start pop-up in rematch mode — the opponent is locked to the finished match's opponent and the settings are editable before the challenge goes out. Stamp the context, then open the game directly (a hash set alone does NOT open it — see gmStartRematch). */
+  function gmStartRematch(ctx){
+    try { window.__gmRematch = ctx; } catch(e){}
+    /* A hash set alone does NOT open the game (applyHash ignores #game/<slug>; openBySlug runs only on popstate / page load), so open it directly the way a card tap does — the hash is still set so the URL stays a deep link. holoOpenGame shows the start menu (no direct start stamped), which renders in rematch mode from __gmRematch. */
+    try { location.hash = '#game/' + ctx.game; } catch(e){}
+    try { if(window.holoOpenGame) window.holoOpenGame(ctx.game); } catch(e){}
+  }
+  window.gmStartRematch = gmStartRematch; /* Rooms module (Pool rematch) opens the same pop-up */
   /* FB-CAPTURE-2026-11-26 (decision 1): the match Report button opens the
      Feedback popup prefilled (game + match + opponent) instead of posting
      instantly — the tester can attach a circled screenshot of the match.
@@ -32990,7 +33163,8 @@ body.duel-music-on #rcBubble{bottom:64px}
          old share link stays dead — the new match gets a fresh one. */
       if(m.roomCode && registry[m.roomCode]){ registry[m.roomCode].closed = true; saveRegistry(); }
       /* POOL-H1H5-2026-11-26 (H4 rematch alternation): the finished match's second player (oUid) goes first in the rematch, whoever taps Rematch. A fresh challenge or re-challenge passes nothing (accepter-first). */
-      challengePool(opp.uid, opp.name, undefined, m.oUid);
+      /* Rematch settings step (2026-11-28): the challenge does NOT go out here any more — the start pop-up opens first with the opponent locked and the settings (difficulty, pre-filled from the finished match) editable; confirming sends it via challengePool with the same firstUid. */
+      if(window.gmStartRematch) window.gmStartRematch({ ofMid:mid, game:'8-ball-pool', oppUid:opp.uid, oppName:opp.name, firstUid:m.oUid, mode:null, difficulty:(m.state && m.state.difficulty) || null });
       return;
     }
     if(t.hasAttribute('data-room-diffgame')){
