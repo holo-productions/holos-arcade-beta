@@ -318,6 +318,8 @@
         padding:8px; margin-bottom:10px;
       }
       .toolbar .spacer{ flex:1 1 auto; }
+      /* Hub pop-up standard, Batch 3 (D10): in hubstart mode the Practice button hides — the pop-up Practice toggle already offered it. Difficulty select + game tabs stay: no persisted key yet (Batch 4), and the tabs are the game picker (choose-after-START, D4). */
+      .solitaire-hubstart #practiceBtn{display:none!important}
       .btn{
         cursor:pointer; border:1px solid var(--chrome-line); background:var(--chrome); color:var(--ink);
         border-radius:10px; padding:8px 13px; font:600 14px "Public Sans",sans-serif; min-height:40px;
@@ -952,7 +954,21 @@ a{color:var(--ha-cyan)}
         { v:'suits4', label:'Hard · 4 suits' } ],
         deal:function(v){ return spiderDeal(parseInt(v.slice(5), 10)); } }
     };
-    var DEFAULT_DIFF = { klondike:'draw1', freecell:'cells4', spider:'suits1' };
+    var TIER_DIFF = {
+      klondike: { easy:'draw1', normal:'draw3', hard:'draw3hard' },
+      freecell: { easy:'cells4', normal:'cells3', hard:'cells2' },
+      spider:   { easy:'suits1', normal:'suits2', hard:'suits4' }
+    };
+    /* POPUP-STANDARD-BATCH4-2026-11-29: persisted difficulty key — the hub
+       pop-up writes solitairePack_difficulty_v1 (raw tier 'easy'|'normal'|
+       'hard'); the game reads it at boot and deals every game in the pack at
+       that tier, and writes it back on standalone picks (S5). Default is now
+       Normal (was Easy). */
+    var DIFFK = 'solitairePack_difficulty_v1';
+    var savedTier = 'normal';
+    try { var __savedDiff = localStorage.getItem(DIFFK); if (__savedDiff === 'easy' || __savedDiff === 'normal' || __savedDiff === 'hard') savedTier = __savedDiff; } catch(e){}
+    function saveDifficulty(){ try { var __t = diffTier(st()); localStorage.setItem(DIFFK, __t === 'Easy' ? 'easy' : (__t === 'Hard' ? 'hard' : 'normal')); } catch(e){} }
+    var DEFAULT_DIFF = { klondike:TIER_DIFF.klondike[savedTier], freecell:TIER_DIFF.freecell[savedTier], spider:TIER_DIFF.spider[savedTier] };
     function diffKey(st){
       if(st.game === 'klondike'){
         if(st.redealLimit != null && st.redealLimit >= 0) return 'draw3hard';
@@ -1672,7 +1688,7 @@ a{color:var(--ha-cyan)}
     el('undoBtn').addEventListener('click', doUndo);
     el('hintBtn').addEventListener('click', showHint);
     el('autoBtn').addEventListener('click', autoCollect);
-    el('diffSel').addEventListener('change', function(){ newGame(cur, el('diffSel').value); setMsg(practiceMode ? 'Difficulty changed — fresh practice deal.' : 'Difficulty changed — fresh deal.'); });
+    el('diffSel').addEventListener('change', function(){ newGame(cur, el('diffSel').value); saveDifficulty(); ['klondike','freecell','spider'].forEach(function(g){ if(g !== cur) states[g] = null; }); /* other tables redeal at the new tier when next opened */ setMsg(practiceMode ? 'Difficulty changed — fresh practice deal.' : 'Difficulty changed — fresh deal.'); });
     el('howBtn').addEventListener('click', function(){ openTut(cur); });
     el('winAgain').addEventListener('click', function(){ el('winOverlay').hidden = true; newGame(cur, el('diffSel').value); });
     el('winReal').addEventListener('click', function(){ el('winOverlay').hidden = true; setPractice(false); });
@@ -1843,6 +1859,14 @@ a{color:var(--ha-cyan)}
     });
 
     /* ---------------- boot ---------------- */
+    /* POPUP-STANDARD-BATCH3-2026-11-29 (D5 + D10): hubstart detection accepts
+       both ?hubstart=1 and ?solo=1. In hubstart mode the in-game controls the
+       hub pop-up already offered hide (see the .solitaire-hubstart CSS rules);
+       The game has no start menu and boots straight into a Klondike deal either way. */
+    var isHubstart = (function(){
+      try { var q = new URLSearchParams(window.location.search); return q.get("hubstart") === "1" || q.get("solo") === "1"; } catch(e){ return false; }
+    })();
+    if (isHubstart) { try { document.documentElement.classList.add("solitaire-hubstart"); } catch(e){} }
     newGame('klondike');
     syncDiffSel();
     render(); bestLine();
