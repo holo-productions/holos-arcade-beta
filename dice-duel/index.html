@@ -613,7 +613,7 @@ if (typeof document !== "undefined" && document.getElementById && document.getEl
     if (saved && typeof saved.p1 === "number") allTime = saved;
   } catch(e){}
   function $(id){ return document.getElementById(id); }
-  function pname(i){ return i===1 && state.mode==="cpu" ? "Computer" : "Player " + (i+1); }
+  function pname(i){ if(typeof ddIsFriend === "function" && ddIsFriend()) return (typeof ddPname === "function" ? ddPname(i) : "Player " + (i+1)); return i===1 && state.mode==="cpu" ? "Computer" : "Player " + (i+1); } /* DICE-DUEL: Code Names in a duel */
   function saveAllTime(){ try { localStorage.setItem("dice-duel-match-score", JSON.stringify(allTime)); } catch(e){} }
 
   function renderDice() {
@@ -626,13 +626,15 @@ if (typeof document !== "undefined" && document.getElementById && document.getEl
       el.addEventListener("click", function(){
         if (!state.rolled || state.phase!=="play" || state.cpuBusy) return;
         if (state.mode==="cpu" && state.current===1) return;
+        if (typeof ddIsFriend === "function" && ddIsFriend() && typeof ddIsMyTurn === "function" && !ddIsMyTurn()) return; /* DICE-DUEL: only the turn holder holds in a duel */
         state.held[idx] = !state.held[idx];
         renderDice();
+        if (typeof ddIsFriend === "function" && ddIsFriend() && typeof ddAfterHold === "function") ddAfterHold(idx); /* DICE-DUEL: a hold posts the move */
       });
       row.appendChild(el);
     });
     $("btnRoll").textContent = "Roll Dice (" + state.rollsLeft + " left)";
-    $("btnRoll").disabled = state.rollsLeft<=0 || state.phase!=="play" || state.cpuBusy || (state.mode==="cpu" && state.current===1);
+    $("btnRoll").disabled = state.rollsLeft<=0 || state.phase!=="play" || state.cpuBusy || (state.mode==="cpu" && state.current===1) || (typeof ddIsFriend === "function" && ddIsFriend() && typeof ddIsMyTurn === "function" && !ddIsMyTurn()); /* DICE-DUEL: Roll is disabled on the opponent's turn */
   }
 
   function renderTable() {
@@ -644,7 +646,7 @@ if (typeof document !== "undefined" && document.getElementById && document.getEl
         var v = state.cards[p][cat.id];
         if (v !== null && v !== undefined) {
           html += "<td>" + v + "</td>";
-        } else if (p===state.current && state.rolled && state.phase==="play" && !state.cpuBusy && !(state.mode==="cpu" && state.current===1)) {
+        } else if (p===state.current && state.rolled && state.phase==="play" && !state.cpuBusy && !(state.mode==="cpu" && state.current===1) && !(typeof ddIsFriend === "function" && ddIsFriend() && typeof ddIsMyTurn === "function" && !ddIsMyTurn())) { /* DICE-DUEL: no blue cells on the opponent's turn */
           html += "<td class='pickable' data-cat='" + cat.id + "'>" + scoreCategory(cat.id, state.dice) + "</td>";
         } else {
           html += "<td>-</td>";
@@ -674,6 +676,7 @@ if (typeof document !== "undefined" && document.getElementById && document.getEl
   }
 
   function doRoll() {
+    if (typeof ddIsFriend === "function" && ddIsFriend() && typeof ddIsMyTurn === "function" && !ddIsMyTurn()) return; /* DICE-DUEL: only the turn holder rolls in a duel */
     if (state.rollsLeft<=0) return;
     for (var i=0;i<5;i++) { if (!state.held[i]) state.dice[i]=rollDie(); }
     state.rollsLeft--;
@@ -683,25 +686,34 @@ if (typeof document !== "undefined" && document.getElementById && document.getEl
       if (!state.held[idx]) { el.className += " rolling"; }
     });
     $("turnMsg").textContent = state.rollsLeft>0 ? "Hold dice, roll again, or tap a blue cell to score." : "No rolls left. Tap a blue cell to score.";
+    if (typeof ddIsFriend === "function" && ddIsFriend() && typeof ddAfterRoll === "function") ddAfterRoll(); /* DICE-DUEL: a roll posts the move (the mover generated the dice) */
   }
 
   function scoreCurrent(catId) {
     if (!state.rolled) return;
+    if (typeof ddIsFriend === "function" && ddIsFriend() && typeof ddIsMyTurn === "function" && !ddIsMyTurn()) return; /* DICE-DUEL: only the turn holder scores in a duel */
     var s = scoreCategory(catId, state.dice);
     state.cards[state.current][catId] = s;
     var label = catId;
     CATEGORIES.forEach(function(c){ if (c.id===catId) label=c.label; });
     advanceTurn(pname(state.current) + " scored " + s + " in " + label + ".");
+    if (typeof ddIsFriend === "function" && ddIsFriend() && typeof ddAfterScore === "function") ddAfterScore(catId, s); /* DICE-DUEL: a score posts the move (or the win — advanceTurn just ended the game) */
   }
 
   function advanceTurn(msg) {
     if (isCardFull(state.cards[0]) && isCardFull(state.cards[1])) {
       state.phase = "end";
       var t0 = computeTotals(state.cards[0]), t1 = computeTotals(state.cards[1]);
+      if (!(typeof ddIsFriend === "function" && ddIsFriend())) { /* DICE-DUEL: a duel never touches the solo all-time records */
       if (t0.total > t1.total) { allTime.p1++; $("endMsg").textContent = pname(0) + " wins " + t0.total + " to " + t1.total + "!"; }
       else if (t1.total > t0.total) { allTime.p2++; $("endMsg").textContent = pname(1) + " wins " + t1.total + " to " + t0.total + "!"; }
       else { $("endMsg").textContent = "It is a tie at " + t0.total + " each!"; }
       saveAllTime();
+      } else {
+      if (t0.total > t1.total) { $("endMsg").textContent = pname(0) + " wins " + t0.total + " to " + t1.total + "!"; }
+      else if (t1.total > t0.total) { $("endMsg").textContent = pname(1) + " wins " + t1.total + " to " + t0.total + "!"; }
+      else { $("endMsg").textContent = "It is a tie at " + t0.total + " each!"; }
+      }
       render();
       return;
     }
@@ -768,10 +780,10 @@ if (typeof document !== "undefined" && document.getElementById && document.getEl
 
   $("btnRoll").addEventListener("click", function(){ if (!state.cpuBusy) doRoll(); });
   $("btnPassReady").addEventListener("click", function(){ state.phase="play"; render(); $("turnMsg").textContent = "Roll to start your turn."; });
-  $("btnRematch").addEventListener("click", restart);
-  $("btnRestart").addEventListener("click", restart);
-  $("mode2p").addEventListener("click", function(){ state.mode="2p"; $("mode2p").className="active"; $("modeCpu").className=""; restart(); });
-  $("modeCpu").addEventListener("click", function(){ state.mode="cpu"; $("modeCpu").className="active"; $("mode2p").className=""; restart(); });
+  $("btnRematch").addEventListener("click", function(){ if (typeof ddIsFriend === "function" && ddIsFriend()) return; /* DICE-DUEL: rematch goes through the hub in a duel */ restart(); });
+  $("btnRestart").addEventListener("click", function(){ if (typeof ddIsFriend === "function" && ddIsFriend()) return; /* DICE-DUEL: no local restart mid-duel */ restart(); });
+  $("mode2p").addEventListener("click", function(){ if (typeof ddIsFriend === "function" && ddIsFriend()) return; state.mode="2p"; $("mode2p").className="active"; $("modeCpu").className=""; restart(); });
+  $("modeCpu").addEventListener("click", function(){ if (typeof ddIsFriend === "function" && ddIsFriend()) return; state.mode="cpu"; $("modeCpu").className="active"; $("mode2p").className=""; restart(); });
   $("btnTutorial").addEventListener("click", function(){ $("tutorialOverlay").className="overlay open"; });
   $("btnRules").addEventListener("click", function(){ $("rulesOverlay").className="overlay open"; });
   Array.prototype.forEach.call(document.querySelectorAll("[data-close]"), function(b){
@@ -789,6 +801,11 @@ if (typeof document !== "undefined" && document.getElementById && document.getEl
     $("fbMsg").textContent="Thanks. Feedback saved on this device.";
   });
 
+  /* DICE-DUEL: expose the solo internals the duel layer needs (block-scoped
+     functions in strict mode are not globals, so the layer cannot call them),
+     and wrap render() so the duel chrome re-syncs after every render. */
+  render = (function(orig){ return function(){ orig(); if (typeof ddAfterRender === "function") { try { ddAfterRender(); } catch(e){} } }; })(render);
+  window.ddSolo = { render:render, renderDice:renderDice, renderTable:renderTable, doRoll:doRoll, scoreCurrent:scoreCurrent, advanceTurn:advanceTurn, restart:restart, pname:pname };
   render();
 }
 </script>
@@ -809,5 +826,650 @@ if (typeof document !== "undefined" && document.getElementById && document.getEl
   start.addEventListener('click',function(){if(p.parentNode)p.parentNode.removeChild(p);});
 }catch(e){}})();
 </script>
+<script>
+"use strict";
+/* DICE-DUEL-2026-11-29 — turn-based Duel layer (Holo 2026-11-29 11:48).
+   Mirrors the Cribbage cb* layer + the Bowling bw* join: same RTDB shapes
+   (turnMatches + notice), same fail-soft pattern (api -> null on any failure;
+   callers toast, never claim success), same Pool pf* auth (the hub's FLAT
+   record {uid, idToken, refreshToken, email, exp} — NOT the Firebase-SDK
+   {user, token} shape; the Bowling bwFreshToken bug was exactly this).
+   Solo untouched: none of this runs unless ddFriend is true, which only the
+   match entry points below ever set. Hub part (TURN_GAMES entry,
+   handIntoDiceDuel, match view) + rules R4 (add 'dice-duel' to the turnMatches
+   .validate state branch + game list, like Cribbage) are separate — until R4
+   publishes, duel creation / accept / moves are denied by the live rules.
+
+   TURN STRUCTURE (a "move" = each player action that changes state):
+   - The match is hub-created with state {phase:'setup', difficulty}. FIRST =
+     ACCEPTER (Pool/Bowling pattern): the accepter rolls first, so the
+     challenged player moves first. Player 0 = accepter (xUid/bUid), player 1
+     = challenger (oUid/aUid); each client maps its local state.current (0/1)
+     to uids through that mapping.
+   - Accept is game-side (Battleship pattern): the accepter's client generates
+     the initial state (empty 13-category cards each, dice 0, 3 rolls left)
+     and PATCHes status to 'playing' (bUid may flip waiting->playing).
+   - A turn is a Yahtzee turn: up to 3 rolls of 5 dice (hold dice between
+     rolls), then tap one blue score cell to lock a category. Each ROLL, each
+     HOLD toggle and each SCORE is one POST (full state + turn + moves+1 +
+     history line). Turn passes only on the score; between rolls the turn
+     stays with the roller. 13 rounds each (round increments when the turn
+     returns to player 0); both cards full -> highest grand total wins.
+   - RANDOMNESS: dice are random — the MOVER's client generates the roll
+     (like the accepter generating the Cribbage deck) and posts it in state;
+     the opponent renders the posted dice verbatim and never re-rolls them.
+     Both clients show the same dice.
+   - Difficulty is locked to the match (challenger picks in the pop-up,
+     default Normal) and recorded in state.difficulty. The base file has NO
+     difficulty setting (no dice-count / round-count option anywhere), so it
+     has no gameplay effect in a duel (both sides are human).
+   - Rematch goes through the hub (Rooms / match view) with firstUid
+     alternation — the in-game Rematch button is hidden in a duel, and the
+     local Restart + mode buttons are hidden too (a local reset mid-duel
+     would desync the match).
+   - Leave sends a turn notice via ddNotice (the Pool pfNotice
+     pattern: POST /users/<uid>/notifications, type 'turn'). NOT the
+     Cribbage /dmInbox/<uid>/msgs.json path — that double-appends ".json"
+     (the api helper adds it) and R3 has no top-level /dmInbox node, so
+     those DMs never land (proven in the probe: no notice landed, inbox empty).
+     The Cribbage file carries the same bug; fixing it is a separate
+     follow-on, not this build. */
+var DD_GAME = "dice-duel";
+var DD_POLL_MS = 4000;
+var DD_LS_MATCH = "dd_duel_match";
+var DD_AUTH_KEY = "holos-firebase-auth";
+var DD_RTDB = "https://holos-arcade-default-rtdb.firebaseio.com";
+var DD_API_KEY = "AIzaSyB14R-XM3k7Nab5kgizi3joOK_pI-uK9Ak";
+var ddFriend = false;
+var ddMatch = null;
+var ddMid = null;
+var ddContext = null;
+var ddPollTimer = null;
+var ddSeenMoves = -1;
+var ddSeenUpdated = -1;
+var ddBusy = false;
+var ddPublishing = false;
+var ddPubChain = Promise.resolve();
+var ddLiveName = {};
+var ddMatchList = {};
+var ddMyNameCache = null;
+var ddLastCell = -1;
+var ddTrace = [];
+function ddTracePush(kind, info){ try{ ddTrace.push({t: Date.now(), kind: kind, info: info}); if(ddTrace.length > 100) ddTrace.shift(); }catch(e){} }
+
+function ddIsFriend(){ return !!ddFriend; }
+function ddAuth(){ try{ return JSON.parse(localStorage.getItem(DD_AUTH_KEY) || "null"); }catch(e){ return null; } }
+function ddUid(){ var a = ddAuth(); return a ? (a.uid || null) : null; }
+function ddAccepterUid(m){ m = m || ddMatch; return m ? (m.xUid || m.bUid || null) : null; }
+function ddChallengerUid(m){ m = m || ddMatch; return m ? (m.oUid || m.aUid || null) : null; }
+function ddUidForPlayer(i){ return i === 0 ? ddAccepterUid() : ddChallengerUid(); }
+function ddMyIndex(){ return ddUid() === ddAccepterUid() ? 0 : 1; }
+function ddMyName(){
+  if(ddMyNameCache) return ddMyNameCache;
+  if(ddMatch){ var me = ddUid(); if(me === ddMatch.aUid && ddMatch.aName) return ddMatch.aName; if(me === ddMatch.bUid && ddMatch.bName) return ddMatch.bName; }
+  return "A player";
+}
+function ddRefreshMyName(){
+  var me = ddUid(); if(!me) return;
+  ddApi("GET", "/users/" + encodeURIComponent(me)).then(function(u){
+    if(u && (u.username || u.name)){ ddMyNameCache = String(u.username || u.name); }
+  });
+}
+function ddOppUid(m){ var me = ddUid(); return (m && m.aUid === me) ? m.bUid : (m ? m.aUid : null); }
+function ddOppName(m){
+  var opp = ddOppUid(m);
+  if(opp && ddLiveName[opp]) return ddLiveName[opp];
+  if(!m) return "your opponent";
+  var me = ddUid();
+  return (m.aUid === me) ? (m.bName || "your opponent") : (m.aName || "your opponent");
+}
+function ddOppShortName(){ return ddOppName(ddMatch); }
+function ddPname(i){ return i === ddMyIndex() ? ddMyName() : ddOppName(ddMatch); }
+function ddRefreshLiveName(uid){
+  if(!uid) return;
+  ddApi("GET", "/users/" + encodeURIComponent(uid)).then(function(u){
+    if(u && (u.username || u.name)){ ddLiveName[uid] = String(u.username || u.name); ddRenderDuelChrome(); }
+  });
+}
+function ddIsMyTurn(){
+  if(!(ddFriend && ddMatch && ddMatch.status === "playing" && ddMatch.turn === ddUid())) return false;
+  // The match turn only updates when the PATCH round-trips; the local
+  // state.current moves the instant advanceTurn runs. Trust the local state
+  // too, or the mover's own window still thinks it is their turn right after
+  // scoring (Roll stays enabled, turnMsg says "Your turn").
+  try{ if(typeof state !== "undefined" && state.current != null) return state.current === ddMyIndex(); }catch(e){}
+  return true;
+}
+function ddCatLabel(catId){
+  var label = catId;
+  try{ CATEGORIES.forEach(function(c){ if(c.id === catId) label = c.label; }); }catch(e){}
+  return label;
+}
+function ddRender(){
+  try{ if(window.ddSolo && window.ddSolo.render) window.ddSolo.render(); }catch(e){}
+}
+
+/* ---- auth + API (Pool pfAuth / pfFreshToken / pfApi — the FLAT record) ---- */
+function ddFreshToken(){
+  var a = ddAuth(); if(!a) return Promise.resolve(null);
+  if(a.exp && a.exp > Date.now() + 60000) return Promise.resolve(a.idToken);
+  if(!a.refreshToken) return Promise.resolve(null);
+  return fetch("https://securetoken.googleapis.com/v1/token?key=" + DD_API_KEY, {method:"POST", headers:{"Content-Type":"application/x-www-form-urlencoded"}, body:"grant_type=refresh_token&refresh_token=" + encodeURIComponent(a.refreshToken)})
+    .then(function(r){ return r.json(); })
+    .then(function(j){ if(j && j.id_token){ a.idToken = j.id_token; a.refreshToken = j.refresh_token || a.refreshToken; a.exp = Date.now() + ((parseInt(j.expires_in, 10) || 3600) * 1000); try{ localStorage.setItem(DD_AUTH_KEY, JSON.stringify(a)); }catch(e){} return a.idToken; } return null; })
+    .catch(function(){ return null; });
+}
+function ddApi(method, path, body){
+  return ddFreshToken().then(function(tok){
+    if(!tok) return null;
+    var opts = {method: method, headers: {"Content-Type":"application/json"}};
+    if(body !== undefined) opts.body = JSON.stringify(body);
+    return fetch(DD_RTDB + path + ".json?auth=" + encodeURIComponent(tok), opts)
+      .then(function(r){ return r.ok ? r.json().catch(function(){ return true; }) : null; })
+      .catch(function(){ return null; });
+  }).catch(function(){ return null; });
+}
+/* ---- notices (Pool pfNotice pattern — POST /users/<uid>/notifications) ---- */
+function ddNotice(toUid, notice){
+  if(!toUid || !notice) return Promise.resolve(null);
+  var body = {type: String(notice.type || "turn").slice(0, 40), title: String(notice.title || "").slice(0, 120), body: String(notice.body || "").slice(0, 600), createdAt: Date.now(), read: false};
+  if(notice.link) body.link = String(notice.link).slice(0, 120);
+  if(notice.fromName) body.fromName = String(notice.fromName).slice(0, 60);
+  if(notice.fromUid) body.fromUid = String(notice.fromUid).slice(0, 80);
+  return ddApi("POST", "/users/" + encodeURIComponent(toUid) + "/notifications", body);
+}
+function ddToast(msg){
+  try{
+    var t = document.getElementById("ddToast");
+    if(!t){
+      t = document.createElement("div");
+      t.id = "ddToast";
+      t.setAttribute("role", "status");
+      t.style.cssText = "position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:2147483647;background:#241533;color:#f2e9ff;border:2px solid #ff6ec7;border-radius:10px;padding:10px 14px;font:700 13px/1.4 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.5);max-width:92vw;text-align:center;display:none";
+      (document.body || document.documentElement).appendChild(t);
+    }
+    t.textContent = msg;
+    t.style.display = "block";
+    clearTimeout(t.__ddTimer);
+    t.__ddTimer = setTimeout(function(){ t.style.display = "none"; }, 4000);
+  }catch(e){}
+}
+function ddNeedUpdate(){ ddToast("⚠️ That didn’t save — one more Arcade update is needed before this Duel will sync."); }
+function ddEsc(s){ return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+
+/* ---- serialize / apply ----
+   EXACT posted state shape (the R4 rules edit needs this):
+   { phase:'play'|'end', currentUid:<uid>, round:1..13,
+     cards:{ <accepterUid>:{ones:null|n,...,chance:null|n}, <challengerUid>:{...} },
+     dice:[0|1..6 x5], held:[bool x5], rollsLeft:0..3, rolled:bool,
+     winnerUid:null|<uid>, difficulty:'easy'|'normal'|'hard' }
+   Player 0 = accepter (xUid/bUid), player 1 = challenger (oUid/aUid). */
+function ddWinnerUid(){
+  try{
+    var t0 = computeTotals(state.cards[0]), t1 = computeTotals(state.cards[1]);
+    if(t0.total > t1.total) return ddUidForPlayer(0);
+    if(t1.total > t0.total) return ddUidForPlayer(1);
+    return null;
+  }catch(e){ return null; }
+}
+function ddSerialize(){
+  var acc = ddAccepterUid(), ch = ddChallengerUid();
+  function cardCopy(c){
+    var o = {};
+    try{ CATEGORIES.forEach(function(cat){ o[cat.id] = (c && c[cat.id] != null) ? c[cat.id] : null; }); }catch(e){}
+    return o;
+  }
+  var cards = {};
+  cards[acc] = cardCopy(typeof state !== "undefined" ? state.cards[0] : null);
+  cards[ch] = cardCopy(typeof state !== "undefined" ? state.cards[1] : null);
+  return {
+    phase: (typeof state !== "undefined" && state.phase === "end") ? "end" : "play",
+    currentUid: ddUidForPlayer(typeof state !== "undefined" ? state.current : 0),
+    round: (typeof state !== "undefined" && state.round) || 1,
+    cards: cards,
+    dice: (typeof state !== "undefined" ? state.dice : [0,0,0,0,0]).slice(),
+    held: (typeof state !== "undefined" ? state.held : [false,false,false,false,false]).slice(),
+    rollsLeft: (typeof state !== "undefined" && state.rollsLeft != null) ? state.rollsLeft : 3,
+    rolled: (typeof state !== "undefined") ? !!state.rolled : false,
+    winnerUid: (typeof state !== "undefined" && state.phase === "end") ? ddWinnerUid() : null,
+    difficulty: (ddMatch && ddMatch.state && ddMatch.state.difficulty) || "normal"
+  };
+}
+function ddApplyState(st){
+  if(!st || typeof st !== "object") return;
+  if(typeof state === "undefined") return;
+  var acc = ddAccepterUid(), ch = ddChallengerUid();
+  function cardFrom(o){
+    var c = emptyCard();
+    if(o){ try{ CATEGORIES.forEach(function(cat){ if(o[cat.id] != null) c[cat.id] = o[cat.id]; }); }catch(e){} }
+    return c;
+  }
+  state.mode = "duel";
+  state.current = (st.currentUid === ch) ? 1 : 0;
+  state.round = st.round || 1;
+  state.cards = [cardFrom(st.cards && st.cards[acc]), cardFrom(st.cards && st.cards[ch])];
+  state.dice = (st.dice || [0,0,0,0,0]).slice();
+  state.held = (st.held || [false,false,false,false,false]).slice();
+  state.rollsLeft = (st.rollsLeft == null) ? 3 : st.rollsLeft;
+  state.rolled = !!st.rolled;
+  state.phase = (st.phase === "end") ? "end" : "play";
+  state.cpuBusy = false;
+  if(ddMatch && ddMatch.state && st.difficulty) ddMatch.state.difficulty = st.difficulty;
+  ddRender();
+  if(state.phase === "end") ddShowDuelEnd();
+  ddSyncTurnMsg();
+  ddRenderDuelChrome();
+}
+function ddNormalizeState(m){
+  if(!m.state || typeof m.state !== "object") m.state = {};
+  if(!m.state.phase) m.state.phase = "setup";
+  if(!m.state.difficulty) m.state.difficulty = "normal";
+  if(!m.state.currentUid) m.state.currentUid = m.turn || m.bUid;
+  if(!m.state.round) m.state.round = 1;
+}
+
+/* ---- publish (serial queue: a later post must never be overtaken by an
+   earlier one still in flight, or the opponent could render stale dice) ---- */
+function ddBasePatch(){
+  var me = ddUid(), now = Date.now();
+  return {
+    state: ddSerialize(),
+    turn: ddUidForPlayer(typeof state !== "undefined" ? state.current : 0),
+    status: "playing", winner: ddMatch ? (ddMatch.winner || null) : null,
+    lastMoveAt: now, lastMoveBy: me, lastMoveCell: ddLastCell,
+    history: ((ddMatch.history || []).slice(-19)), moves: (ddMatch.moves || 0) + 1, updatedAt: now
+  };
+}
+function ddApplyPatchLocally(patch){
+  ddMatch.state = patch.state; ddMatch.turn = patch.turn; ddMatch.status = patch.status;
+  ddMatch.winner = patch.winner; ddMatch.lastMoveAt = patch.lastMoveAt; ddMatch.lastMoveBy = patch.lastMoveBy;
+  ddMatch.lastMoveCell = patch.lastMoveCell; ddMatch.history = patch.history; ddMatch.moves = patch.moves;
+  ddMatch.updatedAt = patch.updatedAt;
+  ddSeenMoves = patch.moves; ddSeenUpdated = patch.updatedAt;
+  ddMatchList[ddMid] = ddMatch;
+}
+function ddPublish(patch, verb){
+  if(!ddMatch || !ddMid) return Promise.resolve(false);
+  if(verb) patch.history.push(verb);
+  ddPubChain = ddPubChain.then(function(){ return ddPublishOnce(patch); });
+  return ddPubChain;
+}
+function ddPublishOnce(patch){
+  if(ddBusy){ ddTracePush("publish-skip-busy", "moves=" + patch.moves); return Promise.resolve(false); }
+  ddBusy = true; ddPublishing = true;
+  ddTracePush("publish-start", "moves=" + patch.moves + " turn=" + patch.turn + " dice=" + (patch.state && patch.state.dice));
+  function attempt(n){
+    return ddApi("PATCH", "/turnMatches/" + encodeURIComponent(ddMid), patch).then(function(out){
+      if(out){ ddBusy = false; ddPublishing = false; ddApplyPatchLocally(patch); ddTracePush("publish-ok", "moves=" + patch.moves); return true; }
+      if(n > 1) return attempt(n - 1);
+      ddBusy = false; ddPublishing = false; ddNeedUpdate(); ddTracePush("publish-fail", "moves=" + patch.moves); return false;
+    }).catch(function(err){ if(n > 1) return attempt(n - 1); ddBusy = false; ddPublishing = false; ddNeedUpdate(); ddTracePush("publish-error", "moves=" + patch.moves + " err=" + (err && err.message)); return false; });
+  }
+  return attempt(3);
+}
+
+/* ---- hooks called from the solo code (guarded there by typeof checks) ---- */
+function ddAfterRoll(){
+  if(!ddFriend || !ddMatch || !ddMid){ ddTracePush("roll-skip", "no-match"); return; }
+  if(ddMatch.status !== "playing" || !ddIsMyTurn()){ ddTracePush("roll-skip", "status=" + ddMatch.status + " turn=" + ddMatch.turn + " me=" + ddUid() + " cur=" + (typeof state !== "undefined" ? state.current : "?")); return; }
+  var total = 0;
+  try{ total = state.dice.reduce(function(a,b){ return a + b; }, 0); }catch(e){}
+  ddLastCell = total;
+  var patch = ddBasePatch();
+  ddPublish(patch, ddMyName() + " rolled " + state.dice.join("–") + " (" + total + ")");
+  ddRenderDuelChrome();
+}
+function ddAfterHold(idx){
+  if(!ddFriend || !ddMatch || !ddMid) return;
+  if(ddMatch.status !== "playing" || !ddIsMyTurn()) return;
+  ddLastCell = idx + 1;
+  var held = false;
+  try{ held = !!state.held[idx]; }catch(e){}
+  var patch = ddBasePatch();
+  ddPublish(patch, ddMyName() + (held ? " held die " + (idx + 1) + " (" + state.dice[idx] + ")" : " released die " + (idx + 1)));
+  ddRenderDuelChrome();
+}
+function ddAfterScore(catId, pts){
+  if(!ddFriend || !ddMatch || !ddMid) return;
+  if(ddMatch.status !== "playing") return;
+  var label = ddCatLabel(catId);
+  // The score just advanced the turn (or ended the game) inside advanceTurn.
+  // Re-render now: with the local-state-aware ddIsMyTurn the Roll button
+  // disables, the blue cells hide and the turn line flips to "Waiting for…"
+  // on the mover's screen at once, instead of after the PATCH round-trips.
+  ddRender();
+  ddSyncTurnMsg();
+  if(state.phase === "end"){
+    var t0 = computeTotals(state.cards[0]), t1 = computeTotals(state.cards[1]);
+    var patch = ddBasePatch();
+    if(t0.total > t1.total){ patch.status = "won"; patch.winner = ddUidForPlayer(0); }
+    else if(t1.total > t0.total){ patch.status = "won"; patch.winner = ddUidForPlayer(1); }
+    else { patch.status = "draw"; patch.winner = null; }
+    ddPublish(patch, ddMyName() + " scored " + pts + " in " + label + " — final " + t0.total + "–" + t1.total);
+    ddShowDuelEnd();
+    ddRenderDuelChrome();
+    return;
+  }
+  var patch2 = ddBasePatch();
+  ddPublish(patch2, ddMyName() + " scored " + pts + " in " + label);
+  ddRenderDuelChrome();
+}
+function ddAfterRender(){
+  if(!ddFriend) return;
+  try{ ddSyncTurnMsg(); }catch(e){}
+  try{ ddRenderDuelChrome(); }catch(e){}
+  try{ if(typeof state !== "undefined" && state.phase === "end") ddShowDuelEnd(); }catch(e){}
+}
+
+/* ---- accept (game-side, Battleship pattern) ---- */
+function ddAccept(){
+  var me = ddUid();
+  if(!me || !ddMatch || ddMatch.status !== "waiting" || ddMatch.bUid !== me) return Promise.resolve(false);
+  if(ddBusy) return Promise.resolve(false);
+  // Player 0 is xUid (ddAccepterUid): the first roll goes to the row's xUid —
+  // in a fresh challenge that is me, in a rematch it may be the challenger
+  // (firstUid alternation). No server dealing needed — the initial state is
+  // empty cards + unrolled dice.
+  var firstUid = (ddMatch.xUid || me);
+  var firstIsMe = (firstUid === me);
+  if(typeof state !== "undefined"){
+    state.mode = "duel";
+    state.current = 0; state.round = 1;
+    state.cards = [emptyCard(), emptyCard()];
+    state.dice = [0,0,0,0,0]; state.held = [false,false,false,false,false];
+    state.rollsLeft = 3; state.rolled = false; state.phase = "play"; state.cpuBusy = false;
+  }
+  var now = Date.now();
+  var patch = { state: ddSerialize(), status: "playing", turn: firstUid, updatedAt: now,
+    lastMoveAt: now, lastMoveBy: me, lastMoveCell: -1,
+    history: ((ddMatch.history || []).slice(-19)).concat(["accepted — " + (firstIsMe ? ddMyName() : ddOppName(ddMatch)) + " rolls first"]),
+    moves: (ddMatch.moves || 0) + 1 };
+  ddBusy = true;
+  return ddApi("PATCH", "/turnMatches/" + encodeURIComponent(ddMid), patch).then(function(out){
+    ddBusy = false;
+    if(!out){ ddNeedUpdate(); ddRestoreSolo(); return false; } // back to solo — re-open the duel from Rooms to try again
+    ddApplyPatchLocally(patch);
+    ddStartPoll();
+    ddRender(); ddSyncTurnMsg(); ddRenderDuelChrome();
+    ddToast(firstIsMe ? "Your roll — tap Roll Dice to start." : "Accepted — " + ddOppName(ddMatch) + " rolls first.");
+    return true;
+  }).catch(function(){ ddBusy = false; ddNeedUpdate(); ddRestoreSolo(); return false; });
+}
+
+/* ---- join / poll / apply ---- */
+function ddJoinMatch(mid){
+  var me = ddUid();
+  if(!me){ ddToast("Sign in to the Arcade to play a duel — duels need your Arcade account."); return Promise.resolve(false); }
+  return ddApi("GET", "/turnMatches/" + encodeURIComponent(mid)).then(function(m){
+    if(!m || typeof m !== "object" || m.game !== DD_GAME){ ddToast("⚠️ That duel couldn’t be found — it may have ended, or it isn’t yours."); return false; }
+    if(m.aUid !== me && m.bUid !== me){ ddToast("⚠️ That duel already started — only the two players can open it."); return false; }
+    ddNormalizeState(m);
+    if((m.status === "playing" || m.status === "waiting") && m.updatedAt && (Date.now() - m.updatedAt) > 7 * 86400000){
+      ddApi("PATCH", "/turnMatches/" + encodeURIComponent(mid), {status: "expired", updatedAt: Date.now()});
+      m.status = "expired";
+    }
+    if(m.status === "expired"){ ddToast("⏳ This duel expired — challenge again any time."); return false; }
+    if(m.status === "declined"){ ddToast("⚠️ This duel was declined."); return false; }
+    if(m.status === "left"){ ddToast("⚠️ This duel ended — a player left."); return false; }
+    ddMatchList[mid] = m; ddMid = mid; ddMatch = m;
+    ddSeenMoves = m.moves || 0; ddSeenUpdated = m.updatedAt || 0;
+    try{ localStorage.setItem(DD_LS_MATCH, mid); }catch(e){}
+    ddEnterFriend();
+    ddRefreshMyName();
+    if(m.status === "waiting"){
+      if(m.bUid === me){ return ddAccept(); }
+      if(typeof state !== "undefined"){ state.mode = "duel"; }
+      ddRender(); ddSyncTurnMsg(); ddRenderDuelChrome();
+      ddToast("Waiting for " + ddOppName(m) + " to accept…");
+      ddStartPoll();
+      return true;
+    }
+    if(m.state && m.state.phase && m.state.phase !== "setup") ddApplyState(m.state);
+    else { if(typeof state !== "undefined"){ state.mode = "duel"; } ddRender(); }
+    if(m.status === "won" || m.status === "draw"){ ddShowDuelEnd(); }
+    else { ddToast(ddIsMyTurn() ? "Your turn — roll the dice." : ("Waiting for " + ddOppName(m) + "…")); }
+    ddRefreshLiveName(ddOppUid(m));
+    ddStartPoll();
+    ddRender(); ddRenderDuelChrome();
+    return true;
+  });
+}
+function ddStartPoll(){ ddStopPoll(); ddPollTimer = setInterval(ddPollTick, DD_POLL_MS); }
+function ddStopPoll(){ if(ddPollTimer){ clearInterval(ddPollTimer); ddPollTimer = null; } }
+function ddPollTick(){
+  if(!ddMatch || !ddMid) return;
+  if(document.hidden) return;
+  if(ddPublishing) return; // a local post is in flight — never clobber it with a stale read
+  if(ddMatch.status !== "waiting" && ddMatch.status !== "playing") return;
+  ddApi("GET", "/turnMatches/" + encodeURIComponent(ddMid)).then(function(m){
+    if(!m || typeof m !== "object") return;
+    // Never rewind: a GET started before my post landed can return the older
+    // state after my publish already applied locally. Only a NEWER state
+    // (more moves, or the same moves with a later timestamp) may apply.
+    if((m.moves || 0) < ddSeenMoves || ((m.moves || 0) === ddSeenMoves && (m.updatedAt || 0) <= ddSeenUpdated)) return;
+    var wasStatus = ddMatch.status, wasTurn = ddMatch.turn;
+    ddNormalizeState(m);
+    ddMatch = m; ddSeenMoves = m.moves || 0; ddSeenUpdated = m.updatedAt || 0;
+    if((m.status === "playing" || m.status === "waiting") && m.updatedAt && (Date.now() - m.updatedAt) > 7 * 86400000){
+      ddApi("PATCH", "/turnMatches/" + encodeURIComponent(ddMid), {status: "expired", updatedAt: Date.now()});
+      m.status = "expired";
+    }
+    if(m.status === "won" || m.status === "draw"){ ddApplyMatch(m); ddShowDuelEnd(); return; }
+    if(m.status === "left" || m.status === "declined"){
+      ddToast(ddOppName(m) + " " + (m.status === "left" ? "left the duel." : "declined the duel."));
+      ddStopPoll(); ddRestoreSolo(); return;
+    }
+    if(m.status === "expired"){ ddToast("⏳ This duel expired — challenge again any time."); ddStopPoll(); ddRestoreSolo(); return; }
+    if(m.status === "playing" && wasStatus === "waiting"){
+      ddToast(ddOppName(m) + " accepted! " + (m.turn === ddUid() ? "Your roll — tap Roll Dice." : "They roll first — watch for their dice."));
+    }
+    if(m.status === "playing" && m.turn === ddUid() && wasTurn !== ddUid()) ddToast("Your turn — roll the dice.");
+    ddTracePush("poll-apply", "moves=" + m.moves + " turn=" + m.turn + " dice=" + (m.state && m.state.dice));
+    ddApplyMatch(m);
+  });
+}
+function ddApplyMatch(m){
+  if(!ddMatch) return;
+  if(m.state && m.state.phase && m.state.phase !== "setup") ddApplyState(m.state);
+  ddRender(); ddRenderDuelChrome();
+}
+function ddShowDuelEnd(){
+  try{
+    if(typeof state === "undefined") return;
+    var t0 = computeTotals(state.cards[0]), t1 = computeTotals(state.cards[1]);
+    var el = document.getElementById("endMsg");
+    if(!el) return;
+    if(t0.total === t1.total){
+      el.textContent = "It is a tie at " + t0.total + " each! Rematch from the Rooms page — the rematch alternates who rolls first.";
+    } else {
+      var wIdx = t0.total > t1.total ? 0 : 1;
+      el.textContent = ddPname(wIdx) + " wins " + t0.total + " to " + t1.total + "! Rematch from the Rooms page — the rematch alternates who rolls first.";
+    }
+  }catch(e){}
+}
+
+/* ---- leave ---- */
+function ddLeave(){
+  if(!ddMatch || !ddMid) return Promise.resolve(false);
+  var me = ddUid();
+  var m = ddMatch, mid = ddMid;
+  if(m.status !== "playing" && m.status !== "waiting"){ ddRestoreSolo(); return Promise.resolve(true); }
+  return ddApi("PATCH", "/turnMatches/" + encodeURIComponent(mid), {status: "left", winner: null, updatedAt: Date.now()}).then(function(r){
+    if(r === null){ ddToast("⚠️ That did not save — the new rules publish is still pending. Try again in a moment."); return false; }
+    var opp = ddOppUid(m);
+    ddNotice(opp, {type: "turn", title: "Dice Duel ended", body: ddMyName() + " left your Dice Duel.", link: "game:dice-duel?match=" + mid, fromName: ddMyName(), fromUid: me});
+    ddRestoreSolo();
+    ddToast("You left the duel.");
+    return true;
+  });
+}
+
+/* ---- duel chrome ---- */
+function ddSyncTurnMsg(){
+  try{
+    var el = document.getElementById("turnMsg");
+    if(!el || !ddFriend || !ddMatch) return;
+    if(typeof state === "undefined") return;
+    if(ddMatch.status === "waiting"){
+      el.textContent = ddMatch.bUid === ddUid() ? "Your duel — it starts when you roll." : "Waiting for " + ddOppName(ddMatch) + " to accept…";
+      return;
+    }
+    if(state.phase === "end") return; // the end panel carries it
+    if(ddIsMyTurn()){
+      if(!state.rolled) el.textContent = "Your turn. Roll to start.";
+      // if rolled, keep the game's own hold / score guidance
+    } else {
+      el.textContent = "Waiting for " + ddOppName(ddMatch) + " — their roll.";
+    }
+  }catch(e){}
+}
+function ddEnsureDuelBar(){
+  try{
+    if(document.getElementById("ddDuelBar")) return;
+    var st = document.createElement("style");
+    st.textContent = ".dd-duelbar{background:#20132e;border:2px solid #9b5de5;border-radius:12px;padding:10px 12px;margin:12px 0;font-size:14px;color:#f2e9ff}.dd-duel-line{display:flex;justify-content:space-between;gap:4px 8px;align-items:baseline;flex-wrap:wrap}.dd-duel-line strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dd-duel-turn{color:#4cc9f0;font-weight:700;white-space:nowrap}.dd-duel-actions{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.dd-duel-actions button{flex:1;min-height:36px;font-size:13.5px}@media (min-width:700px){.dd-duelbar{display:flex;align-items:center;gap:12px;padding:8px 12px}.dd-duel-line{flex:1}.dd-duel-actions{flex:0 0 auto;margin-top:0}.dd-duel-actions button{flex:0 0 auto;min-width:110px}}";
+    document.head.appendChild(st);
+    var bar = document.createElement("div");
+    bar.className = "dd-duelbar"; bar.id = "ddDuelBar"; bar.style.display = "none";
+    bar.innerHTML = '<div class="dd-duel-line"><strong id="ddDuelVs">👥 Duel</strong><span class="dd-duel-turn" id="ddDuelTurn"></span></div><div class="dd-duel-actions"><button id="ddLeaveBtn" type="button">🚪 Leave duel</button></div>';
+    var gv = document.getElementById("gameView");
+    if(gv && gv.parentNode) gv.parentNode.insertBefore(bar, gv);
+    else document.body.appendChild(bar);
+    var lb = document.getElementById("ddLeaveBtn");
+    if(lb) lb.addEventListener("click", function(){ ddLeave(); });
+  }catch(e){}
+}
+function ddEnterFriend(){
+  ddFriend = true;
+  try{ document.body.classList.add("dd-friend"); }catch(e){}
+  ddEnsureDuelBar();
+  ddRenderDuelChrome();
+}
+function ddRenderDuelChrome(){
+  if(!ddFriend) return;
+  try{
+    var me = ddUid(), oppName = ddOppName(ddMatch);
+    var bar = document.getElementById("ddDuelBar");
+    if(bar){
+      bar.style.display = "";
+      var vs = document.getElementById("ddDuelVs");
+      if(vs) vs.textContent = "👥 Duel vs " + oppName;
+      var turn = document.getElementById("ddDuelTurn");
+      if(turn){
+        if(!ddMatch) turn.textContent = "";
+        else if(ddMatch.status === "waiting") turn.textContent = ddMatch.bUid === me ? "Your roll — accept to start" : "Waiting for " + oppName + " to accept…";
+        else if(ddMatch.status === "playing") turn.textContent = ddIsMyTurn() ? "Your turn" : oppName + "'s turn"; // ddIsMyTurn reads the local state too, so the line flips the instant the turn passes (ddMatch.turn only updates when the PATCH round-trips)
+        else if(ddMatch.status === "won") turn.textContent = (ddMatch.winner === me ? "You win!" : oppName + " wins");
+        else if(ddMatch.status === "draw") turn.textContent = "It's a draw";
+        else turn.textContent = ddMatch.status;
+      }
+    }
+    // Solo-only controls are hidden in a duel: the mode switch + Restart would
+    // reset the local game and desync the match; Rematch goes through the hub.
+    ["mode2p","modeCpu","btnRestart","btnRematch"].forEach(function(id){
+      var el = document.getElementById(id);
+      if(el) el.style.display = "none";
+    });
+    // The scorecard footer shows the SOLO all-time record — in a duel show the
+    // live duel score instead (renderTable rewrites it on every render, so
+    // this runs after every render via ddAfterRender).
+    try{
+      if(typeof state !== "undefined"){
+        var line = document.getElementById("allTimeLine");
+        if(line){
+          var t0 = computeTotals(state.cards[0]), t1 = computeTotals(state.cards[1]);
+          var diff = (ddMatch && ddMatch.state && ddMatch.state.difficulty) || "normal";
+          var diffLabel = diff.charAt(0).toUpperCase() + diff.slice(1);
+          line.textContent = "Duel vs " + oppName + " · " + ddPname(0) + " " + t0.total + " — " + t1.total + " " + ddPname(1) + " · " + diffLabel;
+        }
+      }
+    }catch(e){}
+    if(typeof state !== "undefined" && state.phase === "end") ddShowDuelEnd();
+  }catch(e){}
+}
+function ddRestoreSoloChrome(){
+  try{
+    ["mode2p","modeCpu","btnRestart","btnRematch"].forEach(function(id){
+      var el = document.getElementById(id);
+      if(el) el.style.display = "";
+    });
+    var bar = document.getElementById("ddDuelBar");
+    if(bar) bar.style.display = "none";
+  }catch(e){}
+}
+function ddRestoreSolo(){
+  ddStopPoll(); ddMatch = null; ddMid = null; ddContext = null;
+  ddSeenMoves = -1; ddSeenUpdated = -1;
+  ddFriend = false;
+  try{ localStorage.removeItem(DD_LS_MATCH); }catch(e){}
+  try{ document.body.classList.remove("dd-friend"); }catch(e){}
+  ddRestoreSoloChrome();
+  try{
+    if(typeof state !== "undefined"){
+      state.mode = "2p"; // restart() never resets mode — without this, solo would keep duel behaviour (no pass screen)
+      var m2 = document.getElementById("mode2p"); if(m2) m2.className = "active";
+      var mc = document.getElementById("modeCpu"); if(mc) mc.className = "";
+    }
+    if(window.ddSolo && window.ddSolo.restart) window.ddSolo.restart();
+  }catch(e){}
+}
+
+/* ---- entry points + boot ---- */
+function ddOpenMatch(mid){
+  if(!mid) return Promise.resolve(false);
+  ddContext = {kind: "match"};
+  return ddJoinMatch(mid);
+}
+function ddOpenChallenge(o){
+  ddContext = {kind: "challenge", uid: o.uid, name: o.name || "a friend"};
+  if(o.mid) return ddOpenMatch(o.mid);
+  ddToast("Challenge ready — pick a friend in the Arcade to send it.");
+  return Promise.resolve(false);
+}
+function ddOpenRematch(d){
+  ddContext = {kind: "rematch", rematchOf: d.rematchOf, firstUid: d.firstUid || null, oppUid: d.oppUid, oppName: d.oppName};
+  if(d.mid) return ddOpenMatch(d.mid);
+  return Promise.resolve(false);
+}
+function ddBoot(){
+  function post(msg){ try{ if(window.parent && window.parent !== window) window.parent.postMessage(msg, "*"); }catch(e){} }
+  post({type: "holo-dd-ready", game: DD_GAME, mid: ddMid || null});
+  window.addEventListener("message", function(ev){
+    var d = ev && ev.data;
+    if(!d || typeof d !== "object") return;
+    if(d.type === "holo-dd-match" && d.mid) ddOpenMatch(d.mid);
+    else if(d.type === "holo-dd-challenge" && d.uid) ddOpenChallenge({uid: d.uid, name: d.name || "a friend", mid: d.mid || null});
+    else if(d.type === "holo-dd-rematch" && d.rematchOf) ddOpenRematch(d);
+  });
+  ddRefreshMyName();
+  var q = new URLSearchParams(location.search || "");
+  var mid = q.get("match");
+  if(mid){ ddOpenMatch(mid); return; }
+  var stored = null;
+  try{ stored = localStorage.getItem(DD_LS_MATCH); }catch(e){}
+  if(stored) ddOpenMatch(stored);
+}
+window.holoDiceDuel = {
+  isFriend: ddIsFriend,
+  openMatch: ddOpenMatch,
+  openChallenge: ddOpenChallenge,
+  openRematch: ddOpenRematch,
+  accept: ddAccept,
+  leave: ddLeave,
+  rematch: function(){ ddToast("Rematch from the Rooms page — the rematch alternates who rolls first."); return Promise.resolve(false); },
+  setAuth: function(a){ try{ localStorage.setItem(DD_AUTH_KEY, JSON.stringify(a)); }catch(e){} },
+  setMatch: function(mid, m){ ddMid = mid; ddMatch = m; ddMatchList[mid] = m; ddSeenMoves = m.moves || 0; ddSeenUpdated = m.updatedAt || -1; },
+  state: function(){ return ddMatch ? ddMatch.state : null; },
+  matchId: function(){ return ddMid; },
+  serialize: function(){ return ddSerialize(); },
+  applyState: ddApplyState,
+  pollNow: ddPollTick,
+  publish: ddPublish,
+  debug: function(){ return {friend: ddFriend, status: ddMatch && ddMatch.status, turn: ddMatch && ddMatch.turn, seenMoves: ddSeenMoves, seenUpdated: ddSeenUpdated, busy: ddBusy, publishing: ddPublishing, myIndex: ddMyIndex(), stateCurrent: (typeof state !== "undefined" ? state.current : null), rolled: (typeof state !== "undefined" ? state.rolled : null), dice: (typeof state !== "undefined" ? state.dice.slice() : null), rollsLeft: (typeof state !== "undefined" ? state.rollsLeft : null), trace: ddTrace.slice()}; },
+  trace: function(){ return ddTrace.slice(); }
+};
+ddBoot();
+</script>
+
 </body>
 </html>
