@@ -6655,9 +6655,9 @@ setTimeout(function(){
         <div class="mode-block">
           <div class="mode-label">Difficulty</div>
           <div class="mode-row" role="group" aria-label="Difficulty">
-            <button class="pill" type="button" data-tdiff="chill">😌 Chill<small>No timer · 2 lifelines</small></button>
-            <button class="pill active" type="button" data-tdiff="classic">🎯 Classic<small>20s per question · 1 lifeline</small></button>
-            <button class="pill" type="button" data-tdiff="expert">🔥 Expert<small>10s per question · 1 lifeline · ×2 points</small></button>
+            <button class="pill" type="button" data-tdiff="chill">Easy<small>No timer · 2 lifelines</small></button>
+            <button class="pill active" type="button" data-tdiff="classic">Normal<small>20s per question · 1 lifeline</small></button>
+            <button class="pill" type="button" data-tdiff="expert">Hard<small>10s per question · 1 lifeline · ×2 points</small></button>
           </div>
           <div class="mode-label">Challenge mode</div>
           <div class="mode-row" role="group" aria-label="Challenge mode">
@@ -6970,9 +6970,9 @@ setTimeout(function(){
         <div class="mode-block">
           <div class="mode-label">Difficulty</div>
           <div class="mode-row" role="group" aria-label="DJ difficulty">
-            <button class="pill" type="button" data-djdiff="bedroom">🛏️ Bedroom DJ<small>±1.8 BPM lock · easy timing</small></button>
-            <button class="pill active" type="button" data-djdiff="club">🎧 Club Night<small>±0.6 BPM lock</small></button>
-            <button class="pill" type="button" data-djdiff="mainstage">🔥 Main Stage<small>±0.25 BPM lock · ×1.5 points</small></button>
+            <button class="pill" type="button" data-djdiff="bedroom">Easy<small>±1.8 BPM lock · easy timing</small></button>
+            <button class="pill active" type="button" data-djdiff="club">Normal<small>±0.6 BPM lock</small></button>
+            <button class="pill" type="button" data-djdiff="mainstage">Hard<small>±0.25 BPM lock · ×1.5 points</small></button>
           </div>
           <div class="mode-label">Set style</div>
           <div class="mode-row" role="group" aria-label="DJ set style">
@@ -7000,7 +7000,7 @@ setTimeout(function(){
           <span>Combo ×<b id="djCombo">0</b></span>
           <span>Mix <b id="djMix">1/5</b></span>
           <span>Best mix <b id="djBestMix">0</b></span>
-          <span id="djDiffChip">🎧 Club Night</span>
+          <span id="djDiffChip">Normal</span>
           <span id="djRushChip" hidden>⏱ Mix in <b id="djRush">30</b>s</span>
         </div>
         <div class="dj-decks">
@@ -10914,9 +10914,9 @@ var BANK = [
   BANK.forEach(function(q){ if(CATNAMES.indexOf(q.c) === -1) CATNAMES.push(q.c); });
   var tMode = 'quick', tCat = CATNAMES[0], T = null;
   var T_DIFFS = {
-    chill:   { label: '😌 Chill',   qTime: 0,  lifelines: 2, mult: 1 },
-    classic: { label: '🎯 Classic', qTime: 20, lifelines: 1, mult: 1 },
-    expert:  { label: '🔥 Expert',  qTime: 10, lifelines: 1, mult: 2 }
+    chill:   { label: 'Easy',   qTime: 0,  lifelines: 2, mult: 1 },
+    classic: { label: 'Normal', qTime: 20, lifelines: 1, mult: 1 },
+    expert:  { label: 'Hard',  qTime: 10, lifelines: 1, mult: 2 }
   };
   var T_CHALS = {
     standard: { label: 'Standard' },
@@ -11003,6 +11003,7 @@ var BANK = [
   document.querySelectorAll('[data-tmode]').forEach(function(b){
     b.addEventListener('click', function(){
       tMode = b.getAttribute('data-tmode');
+      try { localStorage.setItem('holoArcade_v1_mode_trivia', tMode); } catch(e){} /* POPUP-STD-BATCH3-2026-11-29 (S5): the pop-up's mode row reads this key - an in-pane mode pick writes it back, so the pop-up shows the last mode played. */
       document.querySelectorAll('[data-tmode]').forEach(function(x){ x.classList.toggle('active', x === b); });
       catsEl.hidden = tMode !== 'cat';
       tSetupDesc();
@@ -11016,6 +11017,7 @@ var BANK = [
   }
   function tStart(){
     tStopTimer();
+    try { localStorage.setItem('holoArcade_v1_mode_trivia', tMode); } catch(e){} /* POPUP-STD-BATCH3-2026-11-29 (S5): every start writes the mode key back for the pop-up's mode row. */
     var pool;
     if(tMode === 'daily') pool = seededShuffle(BANK, seedFromString('daily-trivia-' + dayKey(new Date())));
     else if(tChal === 'clock') pool = shuffle(BANK.slice());
@@ -11161,7 +11163,16 @@ var BANK = [
   $('tPracticeBtn').addEventListener('click', function(){ tPractice = true; tStart(); });
   $('tAgain').addEventListener('click', tStart);
   $('tChange').addEventListener('click', function(){ tShow('start'); });
-  starters.trivia = function(){ if(!T) tShow('start'); };
+  starters.trivia = function(){
+    /* POPUP-STD-BATCH3-2026-11-29 (Class 1, audit 3.3): no second menu after START - a fresh game starts straight from the pop-up's picks (the start screen was the second menu). The difficulty pick lives in holoArcade_v1_diff_trivia (the pop-up wrote it, JSON-encoded); sync it first, because tStart() reads tDiff when it builds the round (lifelines, timer). The game-type pick lives in holoArcade_v1_mode_trivia (the pop-up's mode row wrote it, raw); One Subject Only starts on the first subject - pick another after the round via Change. The start screen stays reachable after a round ends (tChange), so no mode or challenge pick is lost; Challenge mode (Standard / Beat the Clock / Sudden Death) stays at Standard on a fresh START until it gets a pop-up row of its own. Trivia has no saved game to resume, so there is no saved-state exception here. A live round (play view showing) or the end screen is left alone - START resumes or keeps what is already there. */
+    if(T && !$('tPlay').hidden) return; /* live round - resume it */
+    if(!$('tEnd').hidden) return; /* end screen - Again / Change live there */
+    if($('tStart').hidden) return; /* neither start screen nor a known state - leave it */
+    try { var _tPd = JSON.parse(localStorage.getItem('holoArcade_v1_diff_trivia') || 'null'); if((_tPd === 'chill' || _tPd === 'classic' || _tPd === 'expert')){ var _tPb = document.querySelector('[data-tdiff="' + _tPd + '"]'); if(_tPb) _tPb.click(); } } catch(e){}
+    try { var _tPm = localStorage.getItem('holoArcade_v1_mode_trivia'); if(_tPm === 'quick' || _tPm === 'deep' || _tPm === 'cat' || _tPm === 'daily') tMode = _tPm; } catch(e){}
+    tPractice = false; /* a real START is never practice; startNow() clicks tPracticeBtn afterwards when Practice is on */
+    tStart();
+  };
 
   /* ================================================================
      CAPTURE THE WEREWOLF — VISUAL rebuild (Holo 2026-11-22 23:08):
@@ -13031,9 +13042,9 @@ var LOCATIONS = [
   var SOLO_DELTAS = [2, 1, 3, 2, -3], BATTLE_DELTAS = [2, 2, 3];
   var DJ = null, djTimer = null, djNextTime = 0, djStep = 0, djPending = null, djRaf = null;
   var DJ_DIFFS = {
-    bedroom:   { label: '🛏️ Bedroom DJ', tol: 1.8, mult: 1,    choicePenalty: 20, timing: [140, 260, 420, 700] },
-    club:      { label: '🎧 Club Night', tol: 0.6, mult: 1,    choicePenalty: 45, timing: [70, 140, 240, 420] },
-    mainstage: { label: '🔥 Main Stage', tol: 0.25, mult: 1.5, choicePenalty: 75, timing: [40, 80, 140, 240] }
+    bedroom:   { label: 'Easy', tol: 1.8, mult: 1,    choicePenalty: 20, timing: [140, 260, 420, 700] },
+    club:      { label: 'Normal', tol: 0.6, mult: 1,    choicePenalty: 45, timing: [70, 140, 240, 420] },
+    mainstage: { label: 'Hard', tol: 0.25, mult: 1.5, choicePenalty: 75, timing: [40, 80, 140, 240] }
   };
   var DJ_STYLES = {
     standard: { label: 'Standard Set', solo: 5, battle: 3, rushSecs: 0 },
@@ -13477,6 +13488,7 @@ var LOCATIONS = [
   }
   function djStartMode(mode){
     ac();
+    try { localStorage.setItem('holoArcade_v1_mode_dj', mode); } catch(e){} /* POPUP-STD-BATCH3-2026-11-29 (S5): the pop-up's mode row reads this key - every start (Solo / Battle / Async, including Rematch and Play another) writes it back, so the pop-up shows the last mode played. */
     var dc = DJ_DIFFS[djDiffKey], sc = DJ_STYLES[djStyleKey];
     DJ = {
       mode: mode, current: TRACKS[0], selected: null, options: [], desireDelta: 2,
@@ -13521,7 +13533,17 @@ var LOCATIONS = [
     if(djTimer){ clearInterval(djTimer); djTimer = null; }
     if(djRaf){ cancelAnimationFrame(djRaf); djRaf = null; }
   }
-  starters.dj = function(){ /* waits on the mode buttons so audio starts from a tap */ };
+  starters.dj = function(){
+    /* POPUP-STD-BATCH3-2026-11-29 (Class 1, audit 3.3): no second menu after START - a fresh set starts straight from the pop-up's picks (the mode buttons were the second menu). The difficulty pick lives in holoArcade_v1_diff_dj (the pop-up wrote it, JSON-encoded); sync it first, because djStartMode() reads djDiffKey when it builds the set (lock, timing, points). The mode pick lives in holoArcade_v1_mode_dj (the pop-up's mode row wrote it, raw): Solo Set / DJ Battle / Async Battle - values are never 'duel', so no friend picker opens, and djStartMode('async') plays Player 2's set when one is saved. Set style (Standard / Rush / Long) stays at the in-pane pick until it gets a pop-up row of its own. The start screen stays reachable after a set ends (Change mode), so no style pick is lost. A saved Async Battle DOES await a choice (Player 1's set is saved, Player 2 to play) - the start screen shows then, so the waiting set is visible instead of being silently skipped by an auto-started solo set. A live set (play view showing) or an end screen (results, Player 2 handoff) is left alone. Audio still starts from a tap: START is the tap, and this starter runs synchronously inside its click chain. */
+    if(DJ && DJ.playing && !$('djPlay').hidden) return; /* live set - resume it */
+    if(!$('djEnd').hidden) return; /* end screen - Rematch / Play another / Change mode live there */
+    if($('djStart').hidden) return; /* neither start screen nor a known state - leave it */
+    try { var _djPd = JSON.parse(localStorage.getItem('holoArcade_v1_diff_dj') || 'null'); if((_djPd === 'bedroom' || _djPd === 'club' || _djPd === 'mainstage')){ var _djPb = document.querySelector('[data-djdiff="' + _djPd + '"]'); if(_djPb) _djPb.click(); } } catch(e){}
+    try { if(store.get('djAsync', null)){ djShowStart(); return; } } catch(e){}
+    var _djMode = 'solo';
+    try { var _djPm = localStorage.getItem('holoArcade_v1_mode_dj'); if(_djPm === 'solo' || _djPm === 'battle' || _djPm === 'async') _djMode = _djPm; } catch(e){}
+    djStartMode(_djMode);
+  };
   stoppers.dj = function(){
     djStopRush();
     djStopAudio();
@@ -24943,13 +24965,13 @@ function renderTesterAuth(){
      diff_<slug> (the 4 hub-native games). No fake settings. */
   /* DIFFICULTY-SCALE-2026-11-25: opts carry a 3rd element — the per-level label shown under the tile-menu difficulty button (renderGmSettings). */
   var GM_DIFFS = {
-    trivia:  { attr:'data-tdiff',  def:'classic',  opts:[['chill','😌 Chill','No timer · 2 lifelines'],['classic','🎯 Classic','20s per question · 1 lifeline'],['expert','🔥 Expert','10s per question · 1 lifeline · ×2 points']] },
+    trivia:  { attr:'data-tdiff',  def:'classic',  opts:[['chill','Easy','No timer · 2 lifelines'],['classic','Normal','20s per question · 1 lifeline'],['expert','Hard','10s per question · 1 lifeline · ×2 points']] },
     werewolf:{ attr:'data-wdiff',  def:'normal',   opts:[['easy','Easy','5 suspects · 14 turns · 5 traps · 4 nets'],['normal','Normal','6 suspects · 12 turns · 3 traps · 2 nets'],['hard','Hard','7 suspects · 12 turns · 2 traps · 1 net']] },
     madcow:  { attr:'data-mcdiff', def:'classic',  opts:[['gentle','Easy','4 hearts · slower cows'],['classic','Normal','3 hearts · normal speed'],['stampede','Hard','3 lives · fastest cows · mud puddles']] },
-    dj:      { attr:'data-djdiff', def:'club',     opts:[['bedroom','🛏️ Bedroom DJ','±1.8 BPM lock · easy timing'],['club','🎧 Club Night','±0.6 BPM lock'],['mainstage','🔥 Main Stage','±0.25 BPM lock · ×1.5 points']] },
+    dj:      { attr:'data-djdiff', def:'club',     opts:[['bedroom','Easy','Bedroom DJ · ±1.8 BPM lock · easy timing'],['club','Normal','Club Night · ±0.6 BPM lock'],['mainstage','Hard','Main Stage · ±0.25 BPM lock · ×1.5 points']] },
     /* WORLD-CONQUEST-POPUP-2026-11-27 (Holo 2026-11-27 17:29): World Conquest's difficulty lives in the pop-up now (was only in its own setup view, skipped by hubstart). The pop-up writes holoArcade_v1_diff_world-conquest; the game reads that key on hubstart (falls back to wc_difficulty). attr data-d matches the game's own difficulty buttons (applyPendingDiff is a no-op in the hub doc — no [data-d] there). */
     'world-conquest': { attr:'data-d', def:'Normal', opts:[['Easy','🌱 Easy','Rivals are cautious — great for learning.'],['Normal','⚔️ Normal','Balanced rivals who punish weak borders.'],['Hard','🔥 Hard','Ruthless rivals: more attacks, smarter targets.']] },
-    /* DIFFICULTY-POPUP-2026-11-27 (Holo 2026-11-27 18:50 + 19:18): 173 games added from the audit registry (popup-difficulty-registry-2026-11-27.json). Each entry carries the game's own native localStorage key + encoding (raw/json/prefs) so the pop-up writes the key the game reads on load. opts use each game's own values/labels/default — do not normalise them (several games use capitalised values or non-standard option sets). The 5 hub-native games above keep the legacy holoArcade_v1_diff_<slug> key. The 15 games with difficulty but no persisted key are NOT here (bingo, breakout, crazy-eights, edm, flags-quiz, gizmo, mahjong-solitaire, math-quiz, nim, poker, rhythm, simon, solitaire, whack-a-mole, word-scramble) — they need a game-file change first. */
+    /* DIFFICULTY-POPUP-2026-11-27 (Holo 2026-11-27 18:50 + 19:18): 173 games added from the audit registry (popup-difficulty-registry-2026-11-27.json). Each entry carries the game's own native localStorage key + encoding (raw/json/prefs) so the pop-up writes the key the game reads on load. opts use each game's own values/labels/default — do not normalise them (several games use capitalised values or non-standard option sets). The 5 hub-native games above keep the legacy holoArcade_v1_diff_<slug> key. HUB-POPUP-STANDARD-BATCH4-2026-11-29: the 15 no-key games are here now (bingo, breakout, crazy-eights, edm, flags-quiz, gizmo, mahjong-solitaire, math-quiz, nim, poker, rhythm, simon, solitaire, whack-a-mole, word-scramble) — each got a persisted raw-string key in its Batch 4 game file (B4-A: 9, B4-B: 6), read at boot + written back on standalone picks. Gizmo stores its own values cozy/playful/zoomies (def playful); math-quiz + word-scramble keep a 4th level (D3 exception). No GM_EXTRA rows were added in this pass: all six candidates (fun-socks pace/mode-tabs, crazy-eights opponents, hangman category, trivia challenge mode, DJ set style, chemistry-lab grade band) failed the game-side read check and stay follow-ons, not dead rows. */
     "8-ball-pool": { key:"pool8_difficulty", enc:"raw", def:"normal", opts:[["easy","Easy","Rack will take it easy on you"],["normal","Normal","A fair, friendly game"],["hard","Hard","Rack is sharp: accurate pots, smart position"]] },
     "air-hockey": { key:"airHockey_difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "archery": { key:"archery_difficulty", enc:"json", def:"medium", opts:[["easy","Easy"],["medium","Medium"],["hard","Hard"]] },
@@ -24960,6 +24982,7 @@ function renderTesterAuth(){
     "basketball-shootout": { key:"bs_diff", enc:"raw", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "battleship": { key:"rff-battleship-settings-v1", enc:"prefs", defaults:{"difficulty":"normal","sound":true}, def:"normal", opts:[["easy","Ensign"],["normal","Captain"],["hard","Admiral"]] },
     "beat-tapper-2": { key:"beat-tapper:difficulty", enc:"raw", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
+    "bingo": { key:"bingo-difficulty-v1", enc:"raw", def:"normal", opts:[["easy","Easy","Calls every ~4.5s · AI miss 3 in 10 daubs"],["normal","Normal","Calls every ~3.2s · AI miss 1 in 10"],["hard","Hard","Calls every ~2.1s · AI never miss a daub"]] },
     "blackjack": { key:"rff-blackjack-settings-v1", enc:"prefs", defaults:{"difficulty":"normal","hints":true,"practice":false}, def:"normal", opts:[["easy","Casual table"],["normal","Standard table"],["hard","High roller"]] },
     "blob-arena": { key:"blobArena.difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "block-blast-cove": { key:"block-blast-cove_diff", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
@@ -24970,6 +24993,7 @@ function renderTesterAuth(){
     "boxing-bout": { key:"boxing-bout-difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "bpm-guess-2": { key:"bpm-guess:difficulty", enc:"raw", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "brain-puzzle-pack-4f688927681d411da4f0da5c76a359bb": { key:"bpp_diff", enc:"raw", def:"Normal", opts:[["Easy","Easy"],["Normal","Normal"],["Hard","Hard"]] },
+    "breakout": { key:"rff_arcade_breakout_difficulty_v1", enc:"raw", def:"normal", opts:[["easy","Easy","5 balls · wider paddle · slower ball"],["normal","Normal","3 balls · standard paddle & ball speed"],["hard","Hard","3 balls · narrower paddle · faster ball"]] },
     "breathe-with-me": { key:"breathe-with-me-difficulty", enc:"raw", def:"normal", opts:[["gentle","Gentle"],["normal","Normal"],["challenge","Challenge"]] },
     "bubble-pop-bay": { key:"bubble-pop-bay_diff", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "bubble-race": { key:"bubbleRace_difficulty", enc:"raw", def:"medium", opts:[["easy","Easy","chill"],["medium","Medium","a real race"],["hard","Hard","ruthless bubblers"]] },
@@ -24987,9 +25011,10 @@ function renderTesterAuth(){
     "connect-four": { key:"connect-four-prefs-v1", enc:"prefs", defaults:{"mode":"ai","difficulty":"medium","firstMove":"player","soundOn":true}, def:"medium", opts:[["easy","Easy","learning the ropes"],["medium","Normal","a real game"],["hard","Hard","thinks 7 moves deep"]] },
     "connect-the-dots-art": { key:"connect-dots-art:difficulty", enc:"raw", def:"easy", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "cops-and-robbers": { key:"copsAndRobbers_difficulty", enc:"json", def:"medium", opts:[["easy","Easy"],["medium","Medium"],["hard","Hard"]] },
+    "crazy-eights": { key:"ce8_difficulty_v1", enc:"raw", def:"normal", opts:[["easy","Easy","Random-card AI · wastes 8s early · may miss a drawn playable card"],["normal","Normal","Sheds highest-value cards first · saves 8s · names its biggest suit"],["hard","Hard","Normal + remembers suits you get stuck on · steers the suit toward them"]] },
     "cribbage": { key:"cribbage_diff", enc:"raw", def:"normal", opts:[["easy","Easy","AI plays loose — random leads, more mistakes"],["normal","Normal","Balanced AI — a fair game"],["hard","Hard","Sharp AI — leads low, never gives you a 5"]] },
     "cup-toss-party": { key:"cup-toss-party-difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
-    "daily-crosswords": { key:"daily-crosswords_diff", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
+    "daily-crosswords": { key:"daily-crosswords_diff", enc:"json", def:"normal", opts:[["easy","Easy","4×4 grid · 3 starter letters · hints on"],["normal","Normal","5×4 grid · 1 starter letter"],["hard","Hard","6×5 grid · no starters · no hints"]] },
     "darts": { key:"darts501.difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "dash-runner": { key:"dash-runner:difficulty", enc:"raw", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "dice-kings": { key:"diceKings.settings.v1", enc:"prefs", defaults:{"mode":"solo","difficulty":"normal","practice":false}, def:"normal", opts:[["easy","Chill"],["normal","Standard"],["hard","Sharp"]] },
@@ -25000,36 +25025,39 @@ function renderTesterAuth(){
     "draw-and-guess-party-2": { key:"dgp_difficulty", enc:"raw", def:"medium", opts:[["easy","Easy"],["medium","Medium"],["hard","Hard"]] },
     "duck-pond-2": { key:"duck-pond:difficulty", enc:"json", def:"easy", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "dungeon-crawler": { key:"dungeon-crawler-difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
-    "ear-training-2": { key:"ear-training-difficulty", enc:"raw", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
-    "empire-builder": { key:"eb_difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
+    "ear-training-2": { key:"ear-training-difficulty", enc:"raw", def:"normal", opts:[["easy","Easy","Big, familiar intervals · 4 choices"],["normal","Normal","Medium steps, 2—8 semitones · 4 choices"],["hard","Hard","Any interval, 1—12 semitones · 6 choices · bonus question"]] },
+    "edm": { key:"edm-trivia-difficulty-v1", enc:"raw", def:"normal", opts:[["easy","Easy","Easy questions only · +5s a question · ×1 points"],["normal","Normal","Easy + medium mix · standard time · ×1 points"],["hard","Hard","Medium + hard questions · −5s a question · ×1.5 points"]] },
+    "empire-builder": { key:"eb_difficulty", enc:"json", def:"normal", opts:[["easy","Easy","Reach 600 prosperity · gentler rivals"],["normal","Normal","Reach 750 prosperity · rivals grow faster"],["hard","Hard","Reach 900 prosperity · strongest rivals · bigger raids"]] },
     "escape-kitchen": { key:"escapeKitchen_difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "euchre": { key:"euchre_diff_v1", enc:"raw", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
-    "fashion-boutique": { key:"fashion-boutique_diff", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
-    "flappy-fox": { key:"flappy-fox_diff", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
+    "fashion-boutique": { key:"fashion-boutique_diff", enc:"json", def:"normal", opts:[["easy","Easy","$500 budget · 2 matches wow the client"],["normal","Normal","$350 budget · 3 matches needed"],["hard","Hard","$250 budget · 3 matches · 60-second timer"]] },
+    "flags-quiz": { key:"flagsQuizDifficulty", enc:"raw", def:"normal", opts:[["easy","Easy","Famous flags only"],["normal","Normal","Mix of famous and tricky flags"],["hard","Hard","Less familiar, easily confused flags only"]] },
+    "flappy-fox": { key:"flappy-fox_diff", enc:"json", def:"normal", opts:[["easy","Easy","Wide gaps · slow flight"],["normal","Normal","Standard gaps · steady speed"],["hard","Hard","Narrow gaps · fast flight"]] },
     "focus-flow-2": { key:"focus-flow-difficulty", enc:"raw", def:"normal", opts:[["gentle","Gentle"],["normal","Normal"],["challenge","Challenge"]] },
     "foosball": { key:"foosball_difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "football-kickoff": { key:"football-kickoff-difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "fraction-frenzy": { key:"fractionFrenzyDiff.v1", enc:"raw", def:"easy", opts:[["easy","Easy"],["medium","Medium"],["hard","Hard"]] },
-    "fruit-drop-merge": { key:"fruitDropMerge_difficulty", enc:"raw", def:"Normal", opts:[["Easy","Easy"],["Normal","Normal"],["Hard","Hard"]] },
+    "fruit-drop-merge": { key:"fruitDropMerge_difficulty", enc:"raw", def:"Normal", opts:[["Easy","Easy","Cherry—Orange only · gentle gravity · 2.5s grace"],["Normal","Normal","Classic drop pool · balanced gravity"],["Hard","Hard","Faster fall · more Apples · 1.2s grace"]] },
     "fruit-slice": { key:"fruitSlice_difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
-    "fun-socks": { key:"funsocks_settings", enc:"prefs", defaults:{"difficulty":"classic","pace":"timer","mode":"match","practice":false,"sound":true}, def:"classic", opts:[["cozy","Cozy"],["classic","Classic"],["wild","Wild"]] },
+    "fun-socks": { key:"funsocks_settings", enc:"prefs", defaults:{"difficulty":"classic","pace":"timer","mode":"match","practice":false,"sound":true}, def:"classic", opts:[["cozy","Easy","Most time · a wrong bin costs 2s"],["classic","Normal","Standard time · a wrong bin costs 3s"],["wild","Hard","Least time · a wrong bin costs 4s"]] },
     "galaxy-invaders": { key:"galaxy-invaders-difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "ghost-hunt": { key:"ghosthunt_difficulty", enc:"raw", def:"medium", opts:[["easy","Easy"],["medium","Medium"],["hard","Hard"]] },
-    "gin-rummy-2": { key:"ginRummy2.diff", enc:"json", def:"medium", opts:[["easy","Easy"],["medium","Medium"],["hard","Hard"]] },
+    "gin-rummy-2": { key:"ginRummy2.diff", enc:"json", def:"medium", opts:[["easy","Easy","Nova plays loose — takes chances, knocks late"],["medium","Normal","Nova plays a solid game — takes a card when it helps by 2"],["hard","Hard","Nova remembers your pickups and knocks early"]] },
+    "gizmo": { key:"gizmo-difficulty-v1", enc:"raw", def:"playful", opts:[["cozy","Easy","Slower poms · yarn every ~9s · max 2 yarn balls"],["playful","Normal","Standard pom speed · yarn every ~6.5s · max 3 yarn balls"],["zoomies","Hard","Fastest poms · yarn every ~4.2s · max 5 yarn balls · yarn moves faster"]] },
     "go-board-game": { key:"go.settings.v1", enc:"prefs", defaults:{"size":9,"difficulty":"medium","practice":false}, def:"medium", opts:[["easy","Easy"],["medium","Medium"],["hard","Hard"]] },
     "go-fish": { key:"gofish.settings.v1", enc:"prefs", defaults:{"difficulty":"normal","numAI":3,"practiceMode":false}, def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
-    "gratitude-garden": { key:"gratitude-garden-difficulty-v1", enc:"json", def:"normal", opts:[["gentle","Gentle"],["normal","Normal"],["challenge","Challenge"]] },
+    "gratitude-garden": { key:"gratitude-garden-difficulty-v1", enc:"json", def:"normal", opts:[["gentle","Easy","One word or a few is plenty"],["normal","Normal","A sentence is just right"],["challenge","Hard","Three things to be grateful for"]] },
     "graveyard-shift": { key:"graveyardShift.difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
-    "grid-tactics": { key:"gridTactics_difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
+    "grid-tactics": { key:"gridTactics_difficulty", enc:"json", def:"normal", opts:[["easy","Easy","Weaker enemies · the AI wanders"],["normal","Normal","Standard enemies · the AI attacks the nearest unit"],["hard","Hard","Tougher enemies · the AI hunts your weakest unit"]] },
     "guess-the-genre-2": { key:"guess-the-genre:diff", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "hangman": { key:"rff-hangman-settings-v1", enc:"prefs", defaults:{"category":"mixed","difficulty":"normal","mode":"ai","practice":false}, def:"normal", opts:[["easy","Chill"],["normal","Classic"],["hard","Expert"]] },
-    "haunted-house-escape": { key:"hhe-settings-v1", enc:"prefs", defaults:{"difficulty":"easy","practice":false}, def:"easy", opts:[["easy","Easy"],["medium","Medium"],["hard","Hard"]] },
+    "haunted-house-escape": { key:"hhe-settings-v1", enc:"prefs", defaults:{"difficulty":"easy","practice":false}, def:"easy", opts:[["easy","Easy","No timer · unlimited hints · hotspots glow"],["medium","Normal","10-minute timer · 5 hints · hotspots glow"],["hard","Hard","6-minute timer · 2 hints · hotspots don’t glow"]] },
     "hearts": { key:"hearts_difficulty", enc:"raw", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "hidden-generals": { key:"hg_difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "hockey-shootout": { key:"hs_difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
-    "home-run-derby": { key:"hrd_difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
+    "home-run-derby": { key:"hrd_difficulty", enc:"json", def:"normal", opts:[["easy","Easy","Slower pitches · a wide gold zone"],["normal","Normal","Full mix of pitches at a fair pace"],["hard","Hard","Fast pitches · a sliver of a gold zone · every trick pitch"]] },
     "i-spy-hunt": { key:"i-spy-hunt-difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
-    "idle-clicker": { key:"idle-clicker-settings-v1", enc:"prefs", defaults:{"difficulty":"normal","sound":true}, def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
+    "idle-clicker": { key:"idle-clicker-settings-v1", enc:"prefs", defaults:{"difficulty":"normal","sound":true}, def:"normal", opts:[["easy","Easy","Prices down 30% · baking 50% faster"],["normal","Normal","Standard prices and pace"],["hard","Hard","Prices up 40% · baking 35% slower"]] },
     "instrument-match-2": { key:"instrumentMatchDiff", enc:"raw", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "jigsaw-journey": { key:"jigsaw-journey_diff", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "jump-quest": { key:"jq_diff", enc:"raw", def:"Normal", opts:[["Easy","Easy"],["Normal","Normal"],["Hard","Hard"]] },
@@ -25039,10 +25067,12 @@ function renderTesterAuth(){
     "kitchen-rush": { key:"kr_difficulty", enc:"json", def:"Normal", opts:[["Easy","Easy"],["Normal","Normal"],["Hard","Hard"]] },
     "life-path": { key:"lifepath-difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "lucky-lantern-slots": { key:"lucky-lantern-slots_diff", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
+    "mahjong-solitaire": { key:"mahjongSolitaireDifficulty", enc:"raw", def:"normal", opts:[["easy","Easy","Hints & shuffles free · clear pays +300"],["normal","Normal","Hints −25 · shuffles −50 · clear pays +500"],["hard","Hard","Hints −50 · shuffles −100 · moves hidden · clear pays +800"]] },
     "ludo": { key:"ludo_diff", enc:"raw", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "mancala": { key:"mancala_diff", enc:"raw", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "mandala-maker": { key:"mandala-maker:difficulty", enc:"raw", def:"easy", opts:[["easy","Easy · 6 slices"],["normal","Normal · 10 slices"],["hard","Hard · 16 slices"]] },
     "match-3": { key:"match3_diff_v1", enc:"raw", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
+    "math-quiz": { key:"mathQuizDifficulty", enc:"raw", def:"normal", opts:[["easy","Easy","+ and − · 10 pts"],["normal","Normal","+ − × · 20 pts"],["hard","Hard","+ − × ÷ · 30 pts"],["expert","Expert","Biggest numbers · answers can go negative · 50 pts"]] },
     "maze-chase": { key:"maze-chase-difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "memory-match": { key:"memoryMatch_settings", enc:"prefs", field:"diff", defaults:{"size":"classic","diff":"normal"}, def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "memory-trainer-2": { key:"memory-trainer-difficulty", enc:"raw", def:"normal", opts:[["gentle","Gentle"],["normal","Normal"],["challenge","Challenge"]] },
@@ -25055,6 +25085,7 @@ function renderTesterAuth(){
     "motorcycle-racer": { key:"motorcycle-racer_difficulty_v1", enc:"json", def:"normal", opts:[["easy","Easy","chill cruise"],["normal","Normal","real traffic"],["hard","Hard","rush hour"]] },
     "mystery-manor": { key:"mm_settings", enc:"prefs", defaults:{"difficulty":"normal","mode":"case"}, def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "never-have-i-ever-party": { key:"never-have-i-ever-party-difficulty", enc:"json", def:"normal", opts:[["easy","Light"],["normal","Silly"],["hard","Spicy but clean"]] },
+    "nim": { key:"nim-difficulty-v1", enc:"raw", def:"normal", opts:[["easy","Easy","Computer slips up 35% of the time"],["normal","Normal","Slips up 10%"],["hard","Hard","Never slips up — plays perfectly"]] },
     "nonogram": { key:"nonogram-diff-v1", enc:"raw", def:"normal", opts:[["easy","Easy · 5×5"],["normal","Normal · 10×10"],["hard","Hard · 15×15"]] },
     "note-memory-2": { key:"noteMemory_diff", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "paint-studio": { key:"paint-studio:difficulty", enc:"raw", def:"easy", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
@@ -25065,6 +25096,7 @@ function renderTesterAuth(){
     "pixel-art-maker": { key:"pixel-art-maker:difficulty", enc:"raw", def:"easy", opts:[["easy","Easy 8×8"],["normal","Normal 16×16"],["hard","Hard 24×24"]] },
     "pizza-maker": { key:"pizzaMaker.settings.v1", enc:"prefs", defaults:{"difficulty":"normal","sound":true}, def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "pocket-pet": { key:"pocketPet_state_v1", enc:"prefs", noWriteIfAbsent:1, def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
+    "poker": { key:"texasHoldemPoker_difficulty_v1", enc:"raw", def:"normal", opts:[["easy","Easy","Looser AI · more mistakes · bluffs rarely · bets smaller"],["normal","Normal","Balanced — weighs hand strength + pot odds · bluffs sometimes"],["hard","Hard","Sharpest reads · bluffs more often · bets bigger"]] },
     "prairie-buck-hunt": { key:"prairie-buck-hunt-difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "property-tycoon": { key:"pt-settings", enc:"prefs", defaults:{"ai":2,"difficulty":"normal","mode":"standard"}, def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "pumpkin-patch": { key:"pp_difficulty", enc:"raw", def:"classic", opts:[["cozy","Cozy"],["classic","Classic"],["spooky","Spooky"]] },
@@ -25074,6 +25106,7 @@ function renderTesterAuth(){
     "reel-relax-fishing": { key:"reel-relax-fishing_diff", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "resource-island": { key:"ri-difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "reversi": { key:"rff-reversi-settings-v1", enc:"prefs", defaults:{"difficulty":"normal","hints":true,"mode":"real"}, def:"normal", opts:[["easy","Casual AI"],["normal","Club AI"],["hard","Master AI"]] },
+    "rhythm": { key:"holo-ween-rhythm-difficulty-v1", enc:"raw", def:"normal", opts:[["easy","Easy","Slower notes · fewer notes · wide, forgiving timing windows"],["normal","Normal","Regular note speed · off-beats in the chart · balanced timing windows"],["hard","Hard","Faster, denser notes · tight timing windows · two-note chords"]] },
     "ring-toss": { key:"ring-toss-difficulty", enc:"raw", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "road-crossing": { key:"roadCrossing_difficulty", enc:"json", def:"medium", opts:[["easy","Easy"],["medium","Medium"],["hard","Hard"]] },
     "roulette-reef": { key:"roulette-reef_diff", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
@@ -25081,6 +25114,7 @@ function renderTesterAuth(){
     "scratch-and-shine": { key:"scratch-and-shine_diff", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "seaside-seekers": { key:"seaside-seekers_diff", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "seven-letter-hive": { key:"seven-letter-hive_diff", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
+    "simon": { key:"simon.difficulty.v1", enc:"raw", def:"normal", opts:[["easy","Easy","Slower playback · longer pauses"],["normal","Normal","Classic Simon speed"],["hard","Hard","Faster from the first pad · tightens quicker"]] },
     "shooting-gallery": { key:"shooting-gallery-difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "skateboard-tricks": { key:"skateboard-tricks-difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "skee-ball": { key:"sb_diff", enc:"raw", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
@@ -25091,6 +25125,7 @@ function renderTesterAuth(){
     "snakes-ladders": { key:"rff-snakes-ladders-settings-v1", enc:"prefs", defaults:{"mode":"ai","difficulty":"normal"}, def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "snowboard-slalom": { key:"snowboard-slalom-difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "soccer-penalty-kicks": { key:"spk_difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
+    "solitaire": { key:"solitairePack_difficulty_v1", enc:"raw", def:"normal", opts:[["easy","Easy","Klondike Draw 1 · FreeCell 4 cells · Spider 1 suit"],["normal","Normal","Klondike Draw 3 · FreeCell 3 cells · Spider 2 suits"],["hard","Hard","Klondike Draw 3, 2 redeals · FreeCell 2 cells · Spider 4 suits"]] },
     "sound-effects-quiz-2": { key:"soundEffectsQuizDiff", enc:"raw", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "soundscape-mixer": { key:"soundscape-mixer-difficulty", enc:"raw", def:"gentle", opts:[["gentle","Gentle"],["normal","Normal"],["challenge","Challenge"]] },
     "spades": { key:"spades_difficulty_v1", enc:"raw", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
@@ -25115,12 +25150,14 @@ function renderTesterAuth(){
     "volleyball-rally": { key:"volleyball-rally-difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "war": { key:"war-difficulty-v1", enc:"raw", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "water-gun-race": { key:"watergunrace_diff", enc:"raw", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
+    "whack-a-mole": { key:"whackamole_difficulty", enc:"raw", def:"normal", opts:[["easy","Easy","Moles stay up longer · target 300"],["normal","Normal","Target 500"],["hard","Hard","Fastest moles · target 700"]] },
     "where-am-i": { key:"wai_difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "wind-down": { key:"wind-down-difficulty", enc:"json", def:"normal", opts:[["gentle","Gentle"],["normal","Normal"],["challenge","Challenge"]] },
-    "word-board": { key:"wb_difficulty", enc:"raw", def:"medium", opts:[["easy","Easy"],["medium","Medium"],["hard","Hard"]] },
-    "word-groups": { key:"wordgroups.settings.v1", enc:"prefs", defaults:{"difficulty":"normal","mode":"scored"}, def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
+    "word-board": { key:"wb_difficulty", enc:"raw", def:"medium", opts:[["easy","Easy","Lexi plays loose — often picks a low scorer"],["medium","Normal","Lexi picks from her top 4 moves"],["hard","Hard","Lexi always plays her best move"]] },
+    "word-groups": { key:"wordgroups.settings.v1", enc:"prefs", defaults:{"difficulty":"normal","mode":"scored"}, def:"normal", opts:[["easy","Easy","6 mistakes · 2 hints · friendly categories"],["normal","Normal","4 mistakes · 1 hint · some decoy words"],["hard","Hard","3 mistakes · no hints · words fit two groups"]] },
     "word-guess-daily-3": { key:"wgd3_settings", enc:"prefs", field:"diff", defaults:{"diff":"normal"}, def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "word-ladder-lane": { key:"word-ladder-lane_diff", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
+    "word-scramble": { key:"wordScrambleDifficulty", enc:"raw", def:"normal", opts:[["easy","Easy","4–5 letters · 60s a word"],["normal","Normal","6–7 letters · 45s a word"],["hard","Hard","8+ letters · 35s a word · scores ×1.5"],["mixed","Mixed lengths","Any length · Normal timing"]] },
     "word-search": { key:"rff-wordsearch-settings-v1", enc:"prefs", field:"diff", defaults:{"theme":"animals","diff":"medium","mode":"solo"}, def:"medium", opts:[["easy","Easy · 10 × 10"],["medium","Medium · 12 × 12"],["hard","Hard · 15 × 15"]] },
     "wrestling-bout": { key:"wrestling-bout-difficulty", enc:"json", def:"normal", opts:[["easy","Easy"],["normal","Normal"],["hard","Hard"]] },
     "zombie-outrun": { key:"zombieOutrun.difficulty", enc:"raw", def:"normal", opts:[["easy","Easy","Slow zombies · they appear less often"],["normal","Normal","Faster zombies · they appear more often"],["hard","Hard","Fastest zombies · they swarm in"]] }
@@ -25297,7 +25334,11 @@ function renderTesterAuth(){
     'guess-the-number-duel': { key:'holos-arcade-guess-the-number-duel-mode', def:'solo', opts:[['duel','2 Players','Pass the phone or duel a friend'],['solo','Solo','You vs the computer']] },
     'dice-duel': { key:'holos-arcade-dice-duel-mode', def:'solo', opts:[['duel','2 Players','Pass the phone or duel a friend'],['solo','Solo','You vs the computer']] },
     /* WORLD-CONQUEST-POPUP-2026-11-27 (Holo 2026-11-27 17:29): World Conquest's opponents count lives in the pop-up now (was only in its own setup view, skipped by hubstart). The pop-up writes wc_opponents (the game's own key); the game reads it on hubstart (default 3). label overrides the row heading — opponents aren't "who is playing". */
-    'world-conquest': { key:'wc_opponents', def:'3', label:'Settings — opponents', opts:[['2','2 rivals','You + 2 rival commanders'],['3','3 rivals','You + 3 rival commanders']] }
+    'world-conquest': { key:'wc_opponents', def:'3', label:'Settings — opponents', opts:[['2','2 rivals','You + 2 rival commanders'],['3','3 rivals','You + 3 rival commanders']] },
+    /* HUB-POPUP-STANDARD-BATCH3-2026-11-29 (Batch 3 mode rows — solo-only variant games, the BioExp game-type pattern, audit §4.4): Ear Training's two game types (raw key ear-training-mode, read at boot by the game); DJ's Solo Set / DJ Battle / Async Battle (hub key holoArcade_v1_mode_dj, read by starters.dj — values are never 'duel', so no friend picker opens); Trivia's four game types (hub key holoArcade_v1_mode_trivia, read by starters.trivia). Fun-socks' match/sort + pace live inside the prefs JSON (funsocks_settings) — the hub mode row writes raw keys only, so those stay in-game until the prefs-mode design question (Phase 1 F1) is settled; not added here. */
+    'ear-training-2': { key:'ear-training-mode', def:'compare', label:'Settings — game type', opts:[['compare','Higher / Lower','Is the 2nd note higher, lower, or the same?'],['intervals','Intervals','Name the exact interval — Minor 2nd, Major 3rd, Perfect 5th, Octave…']] },
+    'dj': { key:'holoArcade_v1_mode_dj', def:'solo', opts:[['solo','Solo Set','5 mixes, one continuous set'],['battle','DJ Battle · 2 players','Pass-and-play — 3 mixes each, highest score wins'],['async','Async Battle · 2 players','Player 1 plays now, Player 2 plays later — same device']] },
+    'trivia': { key:'holoArcade_v1_mode_trivia', def:'quick', label:'Settings — game type', opts:[['quick','Quick Fire','10 random questions, any subject · ~4 min'],['deep','Deep Dive','20 random questions, any subject · ~8 min'],['cat','One Subject Only','All the questions in one subject · ~3 min'],['daily','☀️ Daily 10','Today’s 10 questions — the same set for everyone']] },
   };
   /* HUB-2PLAYER-PANEL-FIX-2026-11-27: the games that are 2-player BOTH ways (pass-and-play on one device AND duel online) — clicking "2 Players" opens the panel first. The hub's 8 pass-and-play duels are tic-tac-toe, dots-and-boxes, gomoku, nim, word-chain-duel, guess-the-number-duel, rock-paper-scissors, dice-duel; tic-tac-toe and rock-paper-scissors are turn games, so they skip the panel and go straight to the friend picker. */
   var GM_PANEL_GAMES = { 'dots-and-boxes':1, 'gomoku':1, 'nim':1, 'word-chain-duel':1, 'guess-the-number-duel':1, 'dice-duel':1 };
@@ -25760,6 +25801,9 @@ function renderTesterAuth(){
     setTimeout(function(){
       /* POPUP-STD-PHASE1-2026-11-29 (Werewolf Class 1): the starter already started the hunt at this difficulty — clicking the pill again would re-roll a live hunt from scratch (and would clobber a practice hunt). Skip when a hunt is already running; the pick is already applied. */
       if(currentSlug === 'werewolf'){ try { var _wLive = window.__wTest && window.__wTest.state ? window.__wTest.state() : null; if(_wLive && !_wLive.over) return; } catch(e){} }
+      /* POPUP-STD-BATCH3-2026-11-29 (DJ + Trivia Class 1): the starter already synced the pick and started the game at this difficulty - clicking the pill again would re-set it mid-game. Skip when the play view is showing; when it is not (start screen on a saved async wait, end screen), the click still syncs the pill for the next start. */
+      if(currentSlug === 'trivia'){ try { var _tPv = document.getElementById('tPlay'); if(_tPv && !_tPv.hidden) return; } catch(e){} }
+      if(currentSlug === 'dj'){ try { var _djPv = document.getElementById('djPlay'); if(_djPv && !_djPv.hidden) return; } catch(e){} }
       var b = document.querySelector('[' + cfg.attr + '="' + pendingDiff + '"]');
       if(b) b.click();
     }, 350);
