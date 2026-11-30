@@ -723,7 +723,7 @@ a{color:var(--ha-cyan)}
 
   function renderBoard() {
     boardEl.innerHTML = "";
-    var locked = state.over || state.passPending || state.cpuThinking;
+    var locked = state.over || state.passPending || state.cpuThinking || (typeof gmkDuelLocked === "function" && gmkDuelLocked()); /* GOMOKU-DUEL: in a duel the board locks on the opponent's turn (and while the duel is not playing) */
     var cpuTurn = state.mode === "cpu" && state.turn === WHITE;
     for (var r = 0; r < SIZE; r++) {
       for (var c = 0; c < SIZE; c++) {
@@ -757,6 +757,7 @@ a{color:var(--ha-cyan)}
   function hideOverlay(id) { $(id).classList.remove("show"); }
 
   function setMode(mode) {
+    if (typeof gmkIsDuel === "function" && gmkIsDuel()) { return; } /* GOMOKU-DUEL: mode is locked in a duel */
     state.mode = mode;
     $("mode2p").setAttribute("aria-pressed", mode === "2p" ? "true" : "false");
     $("modeCpu").setAttribute("aria-pressed", mode === "cpu" ? "true" : "false");
@@ -789,10 +790,13 @@ a{color:var(--ha-cyan)}
 
   function endRound(winner) {
     state.over = true;
-    if (winner === BLACK) { state.scores.p1 += 1; }
-    else if (winner === WHITE) { state.scores.p2 += 1; }
-    else { state.scores.draws += 1; }
-    saveScores();
+    if (typeof gmkIsDuel === "function" && gmkIsDuel()) { /* GOMOKU-DUEL: a duel never touches the solo device scores — the duel scores live in the match state and the layer posts them */ }
+    else {
+      if (winner === BLACK) { state.scores.p1 += 1; }
+      else if (winner === WHITE) { state.scores.p2 += 1; }
+      else { state.scores.draws += 1; }
+      saveScores();
+    }
     renderBoard();
     if (winner === null) {
       $("winText").textContent = "It is a draw";
@@ -808,6 +812,7 @@ a{color:var(--ha-cyan)}
 
   function placeStone(r, c) {
     if (state.over || state.passPending || state.cpuThinking) { return; }
+    if (typeof gmkIsDuel === "function" && gmkIsDuel() && typeof gmkIsMyTurn === "function" && !gmkIsMyTurn()) { return; } /* GOMOKU-DUEL: only the player whose turn it is may place */
     if (!inBounds(r, c)) { return; }
     if (state.board[r][c] !== EMPTY) { return; }
     var player = state.turn;
@@ -817,13 +822,21 @@ a{color:var(--ha-cyan)}
     if (line) {
       state.winLine = line;
       endRound(player);
+      if (typeof gmkIsDuel === "function" && gmkIsDuel() && typeof gmkOnGameOver === "function") { gmkOnGameOver(player); } /* GOMOKU-DUEL: a duel win posts status 'won' */
       return;
     }
     if (boardFull(state.board)) {
       endRound(null);
+      if (typeof gmkIsDuel === "function" && gmkIsDuel() && typeof gmkOnGameOver === "function") { gmkOnGameOver(null); } /* GOMOKU-DUEL: a full board is a draw — posts status 'draw' */
       return;
     }
     state.turn = player === BLACK ? WHITE : BLACK;
+    if (typeof gmkIsDuel === "function" && gmkIsDuel()) { /* GOMOKU-DUEL: no pass-and-play overlay in a duel — the move posts to the match instead */
+      renderBoard();
+      if (typeof gmkAfterLocalMove === "function") { gmkAfterLocalMove({ r: r, c: c }); }
+      if (typeof gmkRenderDuelChrome === "function") { gmkRenderDuelChrome(); }
+      return;
+    }
     if (state.mode === "2p") {
       state.passPending = true;
       renderBoard();
@@ -843,6 +856,7 @@ a{color:var(--ha-cyan)}
   }
 
   function maybeCpuMove() {
+    if (typeof gmkIsDuel === "function" && gmkIsDuel()) { return; } /* GOMOKU-DUEL: no AI turn in a duel — the opponent's move arrives by poll */
     if (state.mode !== "cpu" || state.over || state.turn !== WHITE) { return; }
     state.cpuThinking = true;
     renderBoard();
@@ -1005,6 +1019,75 @@ a{color:var(--ha-cyan)}
     });
   }
 
+  /* GOMOKU-DUEL: bridge for the duel layer (separate script below). The
+     main script is an IIFE, so the layer reaches the game only through this. */
+  window.__gmkBridge = {
+    BLACK: BLACK,
+    WHITE: WHITE,
+    SIZE: SIZE,
+    getLocal: function () {
+      return {
+        board: state.board.map(function (row) { return row.slice(); }),
+        turn: state.turn, starter: state.starter, round: state.round, over: state.over,
+        scores: { p1: state.scores.p1, p2: state.scores.p2, draws: state.scores.draws },
+        lastMove: state.lastMove ? { r: state.lastMove.r, c: state.lastMove.c } : null,
+        winLine: state.winLine ? state.winLine.map(function (p) { return [p[0], p[1]]; }) : null
+      };
+    },
+    applyDuel: function (st) {
+      state.mode = "2p";
+      var b = [];
+      for (var r = 0; r < SIZE; r++) {
+        var row = [];
+        for (var c = 0; c < SIZE; c++) {
+          var v = (st.stones && st.stones[r] && (st.stones[r][c] === 1 || st.stones[r][c] === 2)) ? st.stones[r][c] : EMPTY;
+          row.push(v);
+        }
+        b.push(row);
+      }
+      state.board = b;
+      state.turn = st.turn === "white" ? WHITE : BLACK;
+      state.starter = st.starter === "white" ? WHITE : BLACK;
+      state.lastMove = (st.lastMove && typeof st.lastMove.r === "number" && typeof st.lastMove.c === "number") ? { r: st.lastMove.r, c: st.lastMove.c } : null;
+      state.winLine = Array.isArray(st.winLine) ? st.winLine.map(function (p) { return [p[0], p[1]]; }) : null;
+      state.over = (st.phase === "over");
+      state.passPending = false;
+      state.cpuThinking = false;
+      if (st.scores) { state.scores = { p1: st.scores.black || 0, p2: st.scores.white || 0, draws: st.scores.draws || 0 }; }
+      hideOverlay("passOverlay");
+      renderBoard();
+    },
+    setScores: function (sc) {
+      state.scores = { p1: sc.black || 0, p2: sc.white || 0, draws: sc.draws || 0 };
+      renderBoard();
+    },
+    render: function () { renderBoard(); },
+    setStatus: function (t) { statusText.textContent = t; },
+    showWin: function () { showOverlay("winOverlay"); },
+    hideWin: function () { hideOverlay("winOverlay"); },
+    setWinText: function (t, s) { $("winText").textContent = t; $("winSub").textContent = s; },
+    resetSolo: function () {
+      loadScores();
+      state.mode = "2p";
+      state.board = emptyBoard();
+      state.over = false;
+      state.winLine = null;
+      state.lastMove = null;
+      state.passPending = false;
+      state.cpuThinking = false;
+      state.starter = BLACK;
+      state.round = 1;
+      state.turn = BLACK;
+      $("mode2p").setAttribute("aria-pressed", "true");
+      $("modeCpu").setAttribute("aria-pressed", "false");
+      $("modeNote").textContent = "Pass the phone after each move. Player 1 is Black, Player 2 is White.";
+      hideOverlay("winOverlay");
+      hideOverlay("passOverlay");
+      renderBoard();
+      statusText.textContent = "Tap a square to place your stone. First to 5 in a row wins.";
+    }
+  };
+
   loadScores();
   state.board = emptyBoard();
   renderBoard();
@@ -1028,5 +1111,564 @@ a{color:var(--ha-cyan)}
   start.addEventListener('click',function(){if(p.parentNode)p.parentNode.removeChild(p);});
 }catch(e){}})();
 </script>
+<script>
+/* GOMOKU-DUEL-2026-11-29 — turn-based Duel layer (Holo 2026-11-29 11:48).
+   Mirrors the Cribbage cb* layer + the Bowling bw* join: same RTDB shapes
+   (turnMatches + dmInbox notice), same fail-soft pattern (api -> null on any
+   failure; callers toast, never claim success), same Pool pf* auth (the hub's
+   FLAT record {uid, idToken, refreshToken, email, exp} — NOT the Firebase-SDK
+   {user, token} shape; the Bowling bwFreshToken bug was exactly this).
+   Solo untouched: none of this runs unless gmkFriend is true, which only the
+   match entry points below ever set. The game's own pass-and-play mode (in its
+   menu after START) keeps working. Hub part (TURN_GAMES entry,
+   handIntoGomoku, match view) + rules R4 (add 'gomoku' to the turnMatches
+   .validate state branch + game list, like Cribbage) are separate — until R4
+   publishes, duel creation / accept / moves are denied by the live rules.
+
+   TURN STRUCTURE (a "move" = placing one stone on an empty intersection):
+   - The match is hub-created with state {phase:'setup', difficulty}. FIRST =
+     ACCEPTER (Pool/Bowling/Cribbage pattern): the accepter plays Black and
+     moves first, so the challenged player moves first.
+   - Accept is game-side (Battleship pattern): the accepter's client generates
+     the empty 13x13 board + flips status to 'playing' (bUid may flip
+     waiting->playing). No server dealing needed. The first turn goes to the
+     row's xUid — in a fresh challenge that IS the accepter, and in a rematch
+     it is the finished match's oUid (the hub's firstUid alternation), which
+     may be the challenger: then the accepter accepts and waits for the
+     challenger's first stone. (Cribbage's accept hard-codes turn = accepter,
+     which would defeat alternation whenever the previous second player taps
+     Rematch; Gomoku honours xUid instead.)
+   - Each stone placement is one POST: the full state + turn (next player's
+     uid) + moves+1 + a history line. Poll 4s. 7-day lazy expiry.
+   - Five in a row (horizontal / vertical / diagonal, 6+ also counts) wins the
+     duel — the winner POSTs status 'won'. A full board with no winner is a
+     draw — POSTs status 'draw' with winner null (Bowling pattern).
+   - One round per match. Rematch goes through the hub (Rooms / match view)
+     with firstUid alternation — the in-game New Round button is hidden in a
+     duel, so Black alternates across rematches.
+   - Difficulty is locked to the match (challenger picks in the pop-up, default
+     Normal) and recorded in state.difficulty; it has no gameplay effect in a
+     duel (both sides are human) — the live file has no difficulty setting at
+     all, so there is no setup for it to change.
+   - Leave duel PATCHes status 'left'. */
+var GMK_GAME = "gomoku";
+var GMK_POLL_MS = 4000;
+var GMK_LS_MATCH = "gmk_duel_match";
+var GMK_AUTH_KEY = "holos-firebase-auth";
+var GMK_RTDB = "https://holos-arcade-default-rtdb.firebaseio.com";
+var GMK_API_KEY = "AIzaSyB14R-XM3k7Nab5kgizi3joOK_pI-uK9Ak";
+var gmkFriend = false;
+var gmkMatch = null;
+var gmkMid = null;
+var gmkContext = null;
+var gmkPollTimer = null;
+var gmkSeenMoves = -1;
+var gmkSeenUpdated = -1;
+var gmkBusy = false;
+var gmkLiveName = {};
+var gmkMatchList = {};
+var gmkMyNameCache = null;
+var gmkLastMove = null;
+var gmkDuelScores = { black: 0, white: 0, draws: 0 };
+
+function gmkIsFriend(){ return !!gmkFriend; }
+function gmkIsDuel(){ return !!gmkFriend; }
+function gmkAuth(){ try{ return JSON.parse(localStorage.getItem(GMK_AUTH_KEY) || "null"); }catch(e){ return null; } }
+function gmkUid(){ var a = gmkAuth(); return a ? (a.uid || null) : null; }
+function gmkMyName(){
+  if(gmkMyNameCache) return gmkMyNameCache;
+  if(gmkMatch){ var me = gmkUid(); if(me === gmkMatch.aUid && gmkMatch.aName) return gmkMatch.aName; if(me === gmkMatch.bUid && gmkMatch.bName) return gmkMatch.bName; }
+  return "A player";
+}
+function gmkRefreshMyName(){
+  var me = gmkUid(); if(!me) return;
+  gmkApi("GET", "/users/" + encodeURIComponent(me)).then(function(u){
+    if(u && (u.username || u.name)){ gmkMyNameCache = String(u.username || u.name); }
+  });
+}
+function gmkOppUid(m){ var me = gmkUid(); return (m && m.aUid === me) ? m.bUid : (m ? m.aUid : null); }
+function gmkOppName(m){
+  var opp = gmkOppUid(m);
+  if(opp && gmkLiveName[opp]) return gmkLiveName[opp];
+  if(!m) return "your opponent";
+  var me = gmkUid();
+  return (m.aUid === me) ? (m.bName || "your opponent") : (m.aName || "your opponent");
+}
+function gmkOppShortName(){ return gmkOppName(gmkMatch); }
+function gmkRefreshLiveName(uid){
+  if(!uid) return;
+  gmkApi("GET", "/users/" + encodeURIComponent(uid)).then(function(u){
+    if(u && (u.username || u.name)){ gmkLiveName[uid] = String(u.username || u.name); gmkRenderDuelChrome(); }
+  });
+}
+/* Colours are fixed by the match row: xUid (accepter) is Black, oUid is White. */
+function gmkMyColor(){ if(!gmkMatch) return null; var me = gmkUid(); if(me === gmkMatch.xUid) return "black"; if(me === gmkMatch.oUid) return "white"; return null; }
+function gmkColorUid(color){ if(!gmkMatch) return null; return color === "black" ? gmkMatch.xUid : gmkMatch.oUid; }
+function gmkUidColor(uid){ if(!gmkMatch) return null; if(uid === gmkMatch.xUid) return "black"; if(uid === gmkMatch.oUid) return "white"; return null; }
+function gmkIsMyTurn(){ return !!(gmkFriend && gmkMatch && gmkMatch.status === "playing" && gmkMatch.turn === gmkUid()); }
+/* Board lock the solo renderBoard() asks about: locked unless it is my turn in a playing duel. */
+function gmkDuelLocked(){
+  if(!gmkFriend) return false;
+  if(!gmkMatch) return true;
+  if(gmkMatch.status !== "playing") return true;
+  return gmkMatch.turn !== gmkUid();
+}
+
+/* ---- auth + API (Pool pfAuth / pfFreshToken / pfApi — the FLAT record) ---- */
+function gmkFreshToken(){
+  var a = gmkAuth(); if(!a) return Promise.resolve(null);
+  if(a.exp && a.exp > Date.now() + 60000) return Promise.resolve(a.idToken);
+  if(!a.refreshToken) return Promise.resolve(null);
+  return fetch("https://securetoken.googleapis.com/v1/token?key=" + GMK_API_KEY, {method:"POST", headers:{"Content-Type":"application/x-www-form-urlencoded"}, body:"grant_type=refresh_token&refresh_token=" + encodeURIComponent(a.refreshToken)})
+    .then(function(r){ return r.json(); })
+    .then(function(j){ if(j && j.id_token){ a.idToken = j.id_token; a.refreshToken = j.refresh_token || a.refreshToken; a.exp = Date.now() + ((parseInt(j.expires_in, 10) || 3600) * 1000); try{ localStorage.setItem(GMK_AUTH_KEY, JSON.stringify(a)); }catch(e){} return a.idToken; } return null; })
+    .catch(function(){ return null; });
+}
+function gmkApi(method, path, body){
+  return gmkFreshToken().then(function(tok){
+    if(!tok) return null;
+    var opts = {method: method, headers: {"Content-Type":"application/json"}};
+    if(body !== undefined) opts.body = JSON.stringify(body);
+    return fetch(GMK_RTDB + path + ".json?auth=" + encodeURIComponent(tok), opts)
+      .then(function(r){ return r.ok ? r.json().catch(function(){ return true; }) : null; })
+      .catch(function(){ return null; });
+  }).catch(function(){ return null; });
+}
+/* Gomoku has no say() helper — the status line under the board is the toast. */
+function gmkToast(msg){ try{ var b = window.__gmkBridge; if(b) b.setStatus(msg); }catch(e){} }
+function gmkNeedUpdate(){ gmkToast("⚠️ That didn’t save — one more Arcade update is needed before this Duel will sync."); }
+/* Notices use the Pool pfNotice path — POST /users/<uid>/notifications with a
+   type-'turn' notice (the hub pops it bottom-
+   right + lists it in Inbox; 'turn' is already in the R3 notifications
+   allow-list). DELIBERATE DEVIATION from the Cribbage cb* layer, which POSTs
+   /dmInbox/<uid>/msgs.json through an api() that appends ".json" — that URL
+   ends msgs.json.json (a literal "msgs.json" child, not "msgs"), and R3 has
+   NO top-level /dmInbox rule at all, so the Cribbage/Bowling leave notices would be denied live (or land in a dead node). Gomoku does not
+   copy that call; the Cribbage fix is a separate follow-on. */
+function gmkNotice(toUid, notice){
+  if(!toUid || !notice) return Promise.resolve(null);
+  var body = {type: String(notice.type || "system").slice(0, 40), title: String(notice.title || "").slice(0, 120), body: String(notice.body || "").slice(0, 600), createdAt: Date.now(), read: false};
+  if(notice.link) body.link = String(notice.link).slice(0, 120);
+  if(notice.fromName) body.fromName = String(notice.fromName).slice(0, 60);
+  if(notice.fromUid) body.fromUid = String(notice.fromUid).slice(0, 80);
+  return gmkApi("POST", "/users/" + encodeURIComponent(toUid) + "/notifications", body);
+}
+function gmkEsc(s){ return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+
+/* ---- serialize / apply ---- */
+function gmkEmptyStones(){
+  var s = [], r, c;
+  for(r = 0; r < 13; r++){ var row = []; for(c = 0; c < 13; c++) row.push(0); s.push(row); }
+  return s;
+}
+function gmkSerialize(){
+  var b = window.__gmkBridge;
+  var L = b ? b.getLocal() : null;
+  var st = {
+    phase: (L && L.over) ? "over" : "play",
+    size: 13,
+    stones: L ? L.board.map(function(row){ return row.slice(); }) : gmkEmptyStones(),
+    turn: L ? (L.turn === 1 ? "black" : "white") : "black",
+    starter: "black",
+    lastMove: L ? L.lastMove : null,
+    winLine: L ? L.winLine : null,
+    winner: null,
+    scores: { black: gmkDuelScores.black, white: gmkDuelScores.white, draws: gmkDuelScores.draws },
+    difficulty: (gmkMatch && gmkMatch.state && gmkMatch.state.difficulty) || "Normal"
+  };
+  return st;
+}
+function gmkApplyState(st){
+  if(!st || typeof st !== "object") return;
+  var b = window.__gmkBridge;
+  if(!b) return;
+  if(st.scores) gmkDuelScores = { black: st.scores.black || 0, white: st.scores.white || 0, draws: st.scores.draws || 0 };
+  var stones = gmkEmptyStones();
+  if(Array.isArray(st.stones)){
+    for(var r = 0; r < 13; r++){
+      if(!Array.isArray(st.stones[r])) continue;
+      for(var c = 0; c < 13; c++){ if(st.stones[r][c] === 1 || st.stones[r][c] === 2) stones[r][c] = st.stones[r][c]; }
+    }
+  }
+  b.applyDuel({
+    stones: stones,
+    turn: (st.turn === "white" || st.turn === "black") ? st.turn : "black",
+    starter: (st.starter === "white" || st.starter === "black") ? st.starter : "black",
+    lastMove: (st.lastMove && typeof st.lastMove.r === "number" && typeof st.lastMove.c === "number") ? { r: st.lastMove.r, c: st.lastMove.c } : null,
+    winLine: Array.isArray(st.winLine) ? st.winLine : null,
+    phase: st.phase || "play",
+    scores: gmkDuelScores
+  });
+  if(st.phase === "over"){ gmkShowDuelEnd(st); }
+  else { try{ b.hideWin(); }catch(e){} }
+  gmkRenderDuelChrome();
+}
+function gmkNormalizeState(m){
+  if(!m.state || typeof m.state !== "object") m.state = {};
+  if(!m.state.phase) m.state.phase = "setup";
+  if(!m.state.difficulty) m.state.difficulty = "Normal";
+}
+
+/* ---- publish ---- */
+function gmkBasePatch(){
+  var me = gmkUid(), now = Date.now();
+  var st = gmkSerialize();
+  return {
+    state: st,
+    turn: gmkColorUid(st.turn),
+    status: "playing", winner: gmkMatch ? (gmkMatch.winner || null) : null,
+    lastMoveAt: now, lastMoveBy: me,
+    lastMoveCell: gmkLastMove ? (gmkLastMove.r * 13 + gmkLastMove.c) : -1,
+    history: ((gmkMatch.history || []).slice(-19)), moves: (gmkMatch.moves || 0) + 1, updatedAt: now
+  };
+}
+function gmkApplyPatchLocally(patch){
+  gmkMatch.state = patch.state; gmkMatch.turn = patch.turn; gmkMatch.status = patch.status;
+  gmkMatch.winner = patch.winner; gmkMatch.lastMoveAt = patch.lastMoveAt; gmkMatch.lastMoveBy = patch.lastMoveBy;
+  gmkMatch.lastMoveCell = patch.lastMoveCell; gmkMatch.history = patch.history; gmkMatch.moves = patch.moves;
+  gmkMatch.updatedAt = patch.updatedAt;
+  if(patch.state && patch.state.scores) gmkDuelScores = { black: patch.state.scores.black || 0, white: patch.state.scores.white || 0, draws: patch.state.scores.draws || 0 };
+  gmkSeenMoves = patch.moves; gmkSeenUpdated = patch.updatedAt;
+  gmkMatchList[gmkMid] = gmkMatch;
+}
+function gmkPublish(patch, verb){
+  if(!gmkMatch || !gmkMid || gmkBusy) return Promise.resolve(false);
+  if(verb) patch.history.push(verb);
+  gmkBusy = true;
+  function attempt(n){
+    return gmkApi("PATCH", "/turnMatches/" + encodeURIComponent(gmkMid), patch).then(function(out){
+      if(out){ gmkBusy = false; gmkApplyPatchLocally(patch); try{ var b = window.__gmkBridge; if(b) b.render(); }catch(e){} gmkRenderDuelChrome(); return true; }
+      if(n > 1) return attempt(n - 1);
+      gmkBusy = false; gmkNeedUpdate(); return false;
+    }).catch(function(){ if(n > 1) return attempt(n - 1); gmkBusy = false; gmkNeedUpdate(); return false; });
+  }
+  return attempt(3);
+}
+/* Called by the solo placeStone() after a non-terminal placement in a duel. */
+function gmkAfterLocalMove(cell){
+  if(!gmkFriend || !gmkMatch || !gmkMid) return;
+  if(gmkMatch.status !== "playing") return;
+  var b = window.__gmkBridge; if(!b) return;
+  if(b.getLocal().over) return; // a win/draw posts via gmkOnGameOver instead
+  gmkLastMove = { r: cell.r, c: cell.c };
+  var patch = gmkBasePatch();
+  var verb = gmkMyName() + " placed at row " + (cell.r + 1) + ", column " + (cell.c + 1);
+  gmkPublish(patch, verb);
+  gmkToast("Waiting for " + gmkOppName(gmkMatch) + "…");
+  gmkRenderDuelChrome();
+}
+/* Called by the solo placeStone() after endRound() in a duel. winner: 1 Black, 2 White, null draw. */
+function gmkOnGameOver(winner){
+  if(!gmkFriend || !gmkMatch || !gmkMid) return;
+  var wColor = winner === 1 ? "black" : (winner === 2 ? "white" : "draw");
+  var sc = { black: gmkDuelScores.black, white: gmkDuelScores.white, draws: gmkDuelScores.draws };
+  if(wColor === "black") sc.black += 1;
+  else if(wColor === "white") sc.white += 1;
+  else sc.draws += 1;
+  gmkDuelScores = sc;
+  var b = window.__gmkBridge; if(b) b.setScores(sc);
+  var st = gmkSerialize();
+  st.phase = "over"; st.winner = wColor; st.scores = sc;
+  var patch = gmkBasePatch();
+  patch.state = st;
+  patch.status = wColor === "draw" ? "draw" : "won";
+  patch.winner = wColor === "draw" ? null : gmkColorUid(wColor);
+  var verb = wColor === "draw"
+    ? "Draw — the board filled with no five in a row"
+    : gmkMyName() + " wins — five in a row";
+  gmkPublish(patch, verb);
+  gmkShowDuelEnd(st);
+  gmkRenderDuelChrome();
+}
+function gmkShowDuelEnd(st){
+  try{
+    var b = window.__gmkBridge; if(!b) return;
+    var w = st ? st.winner : null;
+    if(!w && gmkMatch && gmkMatch.winner) w = gmkUidColor(gmkMatch.winner);
+    if(!w && gmkMatch && gmkMatch.status === "draw") w = "draw";
+    var sc = gmkDuelScores;
+    var scoreLine = "Black " + sc.black + " — White " + sc.white + (sc.draws ? (" · " + sc.draws + " draw" + (sc.draws > 1 ? "s" : "")) : "");
+    if(w === "draw"){
+      b.setWinText("🤝 A draw!", "The board filled with no five in a row. " + scoreLine + ". Rematch from the Rooms page — the rematch alternates who plays Black first.");
+    } else if(w){
+      var meWon = (gmkMyColor() === w);
+      var winName = meWon ? "You" : gmkOppName(gmkMatch);
+      b.setWinText(meWon ? "🏆 You win the duel!" : "👤 " + gmkOppName(gmkMatch) + " wins the duel",
+        winName + " got five in a row. " + scoreLine + ". Rematch from the Rooms page — the rematch alternates who plays Black first.");
+    }
+    b.showWin();
+    gmkRenderDuelChrome();
+  }catch(e){}
+}
+
+/* ---- accept ---- */
+function gmkAccept(){
+  var me = gmkUid();
+  if(!me || !gmkMatch || gmkMatch.status !== "waiting" || gmkMatch.bUid !== me) return Promise.resolve(false);
+  if(gmkBusy) return Promise.resolve(false);
+  // I am the accepter AND (usually) Black: generate the empty board + flip
+  // to playing. The first turn goes to the row's xUid — in a fresh challenge
+  // that is me, in a rematch it may be the challenger (firstUid alternation).
+  gmkDuelScores = { black: 0, white: 0, draws: 0 };
+  gmkLastMove = null;
+  var firstUid = (gmkMatch.xUid || me);
+  var st = {
+    phase: "play", size: 13, stones: gmkEmptyStones(), turn: "black", starter: "black",
+    lastMove: null, winLine: null, winner: null,
+    scores: { black: 0, white: 0, draws: 0 },
+    difficulty: (gmkMatch.state && gmkMatch.state.difficulty) || "Normal"
+  };
+  var b = window.__gmkBridge;
+  if(b){ b.applyDuel(st); b.hideWin(); }
+  var now = Date.now();
+  var patch = { state: st, status: "playing", turn: firstUid, updatedAt: now,
+    lastMoveAt: now, lastMoveBy: me, lastMoveCell: -1,
+    history: ((gmkMatch.history || []).slice(-19)).concat([gmkMyName() + " accepted — " + (firstUid === me ? "Black to play" : gmkOppName(gmkMatch) + " plays Black first")]),
+    moves: (gmkMatch.moves || 0) + 1 };
+  gmkBusy = true;
+  return gmkApi("PATCH", "/turnMatches/" + encodeURIComponent(gmkMid), patch).then(function(out){
+    gmkBusy = false;
+    if(!out){ gmkNeedUpdate(); return false; }
+    gmkApplyPatchLocally(patch);
+    gmkStartPoll();
+    // The board rendered while the match was still 'waiting' (locked) — the
+    // accept PATCH has now landed, so re-render with status 'playing'.
+    try{ var b2 = window.__gmkBridge; if(b2) b2.render(); }catch(e){}
+    gmkToast(firstUid === me ? "You are Black — place your first stone." : "Accepted — " + gmkOppName(gmkMatch) + " plays Black first.");
+    gmkRenderDuelChrome();
+    return true;
+  }).catch(function(){ gmkBusy = false; gmkNeedUpdate(); return false; });
+}
+
+/* ---- join / poll / apply ---- */
+function gmkJoinMatch(mid){
+  var me = gmkUid();
+  if(!me){ gmkToast("Sign in to the Arcade to play a duel — duels need your Arcade account."); return Promise.resolve(false); }
+  return gmkApi("GET", "/turnMatches/" + encodeURIComponent(mid)).then(function(m){
+    if(!m || typeof m !== "object" || m.game !== GMK_GAME){ gmkToast("⚠️ That duel couldn’t be found — it may have ended, or it isn’t yours."); return false; }
+    if(m.aUid !== me && m.bUid !== me){ gmkToast("⚠️ That duel already started — only the two players can open it."); return false; }
+    gmkNormalizeState(m);
+    if((m.status === "playing" || m.status === "waiting") && m.updatedAt && (Date.now() - m.updatedAt) > 7 * 86400000){
+      gmkApi("PATCH", "/turnMatches/" + encodeURIComponent(mid), {status: "expired", updatedAt: Date.now()});
+      m.status = "expired";
+    }
+    if(m.status === "expired"){ gmkToast("⏳ This duel expired — challenge again any time."); return false; }
+    if(m.status === "declined"){ gmkToast("⚠️ This duel was declined."); return false; }
+    if(m.status === "left"){ gmkToast("⚠️ This duel ended — a player left."); return false; }
+    gmkMatchList[mid] = m; gmkMid = mid; gmkMatch = m;
+    gmkSeenMoves = m.moves || 0; gmkSeenUpdated = m.updatedAt || 0;
+    try{ localStorage.setItem(GMK_LS_MATCH, mid); }catch(e){}
+    if(m.state && m.state.scores) gmkDuelScores = { black: m.state.scores.black || 0, white: m.state.scores.white || 0, draws: m.state.scores.draws || 0 };
+    gmkEnterFriend();
+    gmkRefreshMyName();
+    if(m.status === "waiting"){
+      if(m.bUid === me){ return gmkAccept(); }
+      var b0 = window.__gmkBridge;
+      if(b0){ b0.applyDuel({ stones: gmkEmptyStones(), turn: "black", starter: "black", lastMove: null, winLine: null, phase: "play", scores: gmkDuelScores }); b0.hideWin(); }
+      gmkToast("Waiting for " + gmkOppName(m) + " to accept…");
+      gmkStartPoll();
+      gmkRenderDuelChrome();
+      return true;
+    }
+    if(m.state && m.state.phase && m.state.phase !== "setup") gmkApplyState(m.state);
+    else { var b1 = window.__gmkBridge; if(b1) b1.applyDuel({ stones: gmkEmptyStones(), turn: "black", starter: "black", lastMove: null, winLine: null, phase: "play", scores: gmkDuelScores }); }
+    if(m.status === "won" || m.status === "draw"){ gmkShowDuelEnd(m.state); }
+    else { gmkToast(gmkIsMyTurn() ? "Your turn — place a stone." : ("Waiting for " + gmkOppName(m) + "…")); }
+    gmkRefreshLiveName(gmkOppUid(m));
+    gmkStartPoll();
+    gmkRenderDuelChrome();
+    return true;
+  });
+}
+function gmkStartPoll(){ gmkStopPoll(); gmkPollTimer = setInterval(gmkPollTick, GMK_POLL_MS); }
+function gmkStopPoll(){ if(gmkPollTimer){ clearInterval(gmkPollTimer); gmkPollTimer = null; } }
+function gmkPollTick(){
+  if(!gmkMatch || !gmkMid) return;
+  if(document.hidden) return;
+  if(gmkMatch.status !== "waiting" && gmkMatch.status !== "playing") return;
+  gmkApi("GET", "/turnMatches/" + encodeURIComponent(gmkMid)).then(function(m){
+    if(!m || typeof m !== "object") return;
+    if(m.updatedAt === gmkSeenUpdated && (m.moves || 0) === gmkSeenMoves) return;
+    var wasStatus = gmkMatch.status, wasTurn = gmkMatch.turn;
+    gmkNormalizeState(m);
+    gmkMatch = m; gmkSeenMoves = m.moves || 0; gmkSeenUpdated = m.updatedAt || 0;
+    if((m.status === "playing" || m.status === "waiting") && m.updatedAt && (Date.now() - m.updatedAt) > 7 * 86400000){
+      gmkApi("PATCH", "/turnMatches/" + encodeURIComponent(gmkMid), {status: "expired", updatedAt: Date.now()});
+      m.status = "expired";
+    }
+    if(m.status === "won" || m.status === "draw"){ gmkApplyMatch(m); gmkShowDuelEnd(m.state); return; }
+    if(m.status === "left" || m.status === "declined"){
+      gmkToast(gmkOppName(m) + " " + (m.status === "left" ? "left the duel." : "declined the duel."));
+      gmkStopPoll(); gmkRestoreSolo(); return;
+    }
+    if(m.status === "expired"){ gmkToast("⏳ This duel expired — challenge again any time."); gmkStopPoll(); gmkRestoreSolo(); return; }
+    if(m.status === "playing" && wasStatus === "waiting"){
+      gmkToast(gmkOppName(m) + " accepted! " + (m.turn === gmkUid() ? "Your turn — you are Black, place your first stone." : "They play Black first — watch for their move."));
+    }
+    if(m.status === "playing" && m.turn === gmkUid() && wasTurn !== gmkUid()) gmkToast("Your turn — place a stone.");
+    gmkApplyMatch(m);
+  });
+}
+function gmkApplyMatch(m){
+  if(!gmkMatch) return;
+  if(m.state && m.state.phase && m.state.phase !== "setup") gmkApplyState(m.state);
+  gmkRenderDuelChrome();
+}
+
+/* ---- leave ---- */
+function gmkLeave(){
+  if(!gmkMatch || !gmkMid) return Promise.resolve(false);
+  var me = gmkUid();
+  var m = gmkMatch, mid = gmkMid;
+  if(m.status !== "playing" && m.status !== "waiting"){ gmkRestoreSolo(); return Promise.resolve(true); }
+  return gmkApi("PATCH", "/turnMatches/" + encodeURIComponent(mid), {status: "left", winner: null, updatedAt: Date.now()}).then(function(r){
+    if(r === null){ gmkToast("⚠️ That did not save — the new rules publish is still pending. Try again in a moment."); return false; }
+    var opp = gmkOppUid(m);
+    gmkNotice(opp, {type: "turn", title: "Gomoku match ended", body: gmkMyName() + " left your Gomoku match.", link: "game:gomoku?match=" + mid, fromName: gmkMyName(), fromUid: me});
+    gmkRestoreSolo();
+    gmkToast("You left the duel.");
+    return true;
+  });
+}
+
+/* ---- duel chrome ---- */
+function gmkEnsureDuelBar(){
+  try{
+    if(document.getElementById("gmkDuelBar")) return;
+    var st = document.createElement("style");
+    st.textContent = ".gmk-duelbar{background:#241533;border:2px solid #9b5de5;border-radius:14px;padding:10px 12px;margin-bottom:12px;font-size:14px;box-shadow:0 0 0 2px #171021,0 4px 0 #9b5de5}.gmk-duel-line{display:flex;justify-content:space-between;gap:4px 8px;align-items:baseline;flex-wrap:wrap}.gmk-duel-line strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#f3eaff}.gmk-duel-turn{color:#4cc9f0;font-weight:700;white-space:nowrap}.gmk-duel-actions{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.gmk-duel-actions .btn{flex:1;min-height:40px;font-size:13px}";
+    document.head.appendChild(st);
+    var bar = document.createElement("div");
+    bar.className = "gmk-duelbar"; bar.id = "gmkDuelBar"; bar.style.display = "none";
+    bar.innerHTML = '<div class="gmk-duel-line"><strong id="gmkDuelVs">👥 Duel</strong><span class="gmk-duel-turn" id="gmkDuelTurn"></span></div><div class="gmk-duel-actions"><button class="btn" id="gmkLeaveBtn" type="button">🚪 Leave duel</button></div>';
+    var anchor = document.querySelector(".board-outer");
+    if(anchor && anchor.parentNode) anchor.parentNode.insertBefore(bar, anchor);
+    else document.body.appendChild(bar);
+    var lb = document.getElementById("gmkLeaveBtn");
+    if(lb) lb.addEventListener("click", function(){ gmkLeave(); });
+  }catch(e){}
+}
+function gmkEnterFriend(){
+  gmkFriend = true;
+  try{ document.body.classList.add("gmk-friend"); }catch(e){}
+  gmkEnsureDuelBar();
+  gmkRenderDuelChrome();
+}
+function gmkRenderDuelChrome(){
+  if(!gmkFriend) return;
+  try{
+    var me = gmkUid(), oppName = gmkOppName(gmkMatch);
+    var bar = document.getElementById("gmkDuelBar");
+    if(bar){
+      bar.style.display = "";
+      var vs = document.getElementById("gmkDuelVs");
+      if(vs) vs.textContent = "👥 Duel vs " + oppName;
+      var turn = document.getElementById("gmkDuelTurn");
+      if(turn){
+        if(!gmkMatch) turn.textContent = "";
+        else if(gmkMatch.status === "waiting") turn.textContent = gmkMatch.bUid === me ? "Accept to start — you are Black" : "Waiting for " + oppName + " to accept…";
+        else if(gmkMatch.status === "playing") turn.textContent = gmkMatch.turn === me ? "Your turn (" + (gmkMyColor() === "black" ? "Black" : "White") + ")" : oppName + "'s turn (" + (gmkMyColor() === "black" ? "White" : "Black") + ")";
+        else if(gmkMatch.status === "won") turn.textContent = (gmkMatch.winner === me ? "You win!" : oppName + " wins");
+        else if(gmkMatch.status === "draw") turn.textContent = "A draw!";
+        else turn.textContent = gmkMatch.status;
+      }
+    }
+    // The score boxes are re-rendered (and re-labelled) on every renderBoard(),
+    // so the duel names are re-applied here after every render.
+    var myColor = gmkMyColor();
+    var n1 = document.getElementById("nameP1"), n2 = document.getElementById("nameP2");
+    if(n1) n1.textContent = (myColor === "black" ? gmkMyName() : oppName) + " Black";
+    if(n2) n2.textContent = (myColor === "white" ? gmkMyName() : oppName) + " White";
+    var note = document.getElementById("modeNote");
+    if(note) note.textContent = "Duel vs " + oppName + " — you are " + (myColor === "black" ? "Black" : "White") + ". First to five in a row wins the duel.";
+    var m2 = document.getElementById("mode2p"), mc = document.getElementById("modeCpu");
+    if(m2) m2.disabled = true; if(mc) mc.disabled = true;
+    var nr = document.getElementById("btnNewRound"); if(nr) nr.style.display = "none";
+    var rs = document.getElementById("btnRestart"); if(rs) rs.style.display = "none";
+    var wn = document.getElementById("btnWinNext"); if(wn) wn.style.display = "none";
+    var sub = document.querySelector(".subtitle");
+    if(sub) sub.textContent = "Duel vs " + oppName + " — five in a row wins";
+  }catch(e){}
+}
+function gmkRestoreSoloChrome(){
+  try{
+    var sub = document.querySelector(".subtitle");
+    if(sub) sub.textContent = "Five in a Row - Pass and Play";
+    var note = document.getElementById("modeNote");
+    if(note) note.textContent = "Pass the phone after each move. Player 1 is Black, Player 2 is White.";
+    var m2 = document.getElementById("mode2p"), mc = document.getElementById("modeCpu");
+    if(m2) m2.disabled = false; if(mc) mc.disabled = false;
+    var nr = document.getElementById("btnNewRound"); if(nr) nr.style.display = "";
+    var rs = document.getElementById("btnRestart"); if(rs) rs.style.display = "";
+    var wn = document.getElementById("btnWinNext"); if(wn) wn.style.display = "";
+  }catch(e){}
+}
+function gmkRestoreSolo(){
+  gmkStopPoll(); gmkMatch = null; gmkMid = null; gmkContext = null;
+  gmkSeenMoves = -1; gmkSeenUpdated = -1;
+  gmkDuelScores = { black: 0, white: 0, draws: 0 };
+  gmkFriend = false;
+  try{ localStorage.removeItem(GMK_LS_MATCH); }catch(e){}
+  try{ document.body.classList.remove("gmk-friend"); }catch(e){}
+  try{ var bar = document.getElementById("gmkDuelBar"); if(bar) bar.style.display = "none"; }catch(e){}
+  gmkRestoreSoloChrome();
+  try{ var b = window.__gmkBridge; if(b) b.resetSolo(); }catch(e){}
+}
+
+/* ---- entry points + boot ---- */
+function gmkOpenMatch(mid){
+  if(!mid) return Promise.resolve(false);
+  gmkContext = {kind: "match"};
+  return gmkJoinMatch(mid);
+}
+function gmkOpenChallenge(o){
+  gmkContext = {kind: "challenge", uid: o.uid, name: o.name || "a friend"};
+  if(o.mid) return gmkOpenMatch(o.mid);
+  gmkToast("Challenge ready — pick a friend in the Arcade to send it.");
+  return Promise.resolve(false);
+}
+function gmkOpenRematch(d){
+  gmkContext = {kind: "rematch", rematchOf: d.rematchOf, firstUid: d.firstUid || null, oppUid: d.oppUid, oppName: d.oppName};
+  if(d.mid) return gmkOpenMatch(d.mid);
+  return Promise.resolve(false);
+}
+function gmkBoot(){
+  function post(msg){ try{ if(window.parent && window.parent !== window) window.parent.postMessage(msg, "*"); }catch(e){} }
+  post({type: "holo-gmk-ready", game: GMK_GAME, mid: gmkMid || null});
+  window.addEventListener("message", function(ev){
+    var d = ev && ev.data;
+    if(!d || typeof d !== "object") return;
+    if(d.type === "holo-gmk-match" && d.mid) gmkOpenMatch(d.mid);
+    else if(d.type === "holo-gmk-challenge" && d.uid) gmkOpenChallenge({uid: d.uid, name: d.name || "a friend", mid: d.mid || null});
+    else if(d.type === "holo-gmk-rematch" && d.rematchOf) gmkOpenRematch(d);
+  });
+  gmkRefreshMyName();
+  var q = new URLSearchParams(location.search || "");
+  var mid = q.get("match");
+  if(mid){ gmkOpenMatch(mid); return; }
+  var stored = null;
+  try{ stored = localStorage.getItem(GMK_LS_MATCH); }catch(e){}
+  if(stored) gmkOpenMatch(stored);
+}
+window.holoGomoku = {
+  isFriend: gmkIsFriend,
+  openMatch: gmkOpenMatch,
+  openChallenge: gmkOpenChallenge,
+  openRematch: gmkOpenRematch,
+  accept: gmkAccept,
+  leave: gmkLeave,
+  rematch: function(){ gmkToast("Rematch from the Rooms page — the rematch alternates who plays Black first."); return Promise.resolve(false); },
+  setAuth: function(a){ try{ localStorage.setItem(GMK_AUTH_KEY, JSON.stringify(a)); }catch(e){} },
+  setMatch: function(mid, m){ gmkMid = mid; gmkMatch = m; gmkMatchList[mid] = m; gmkSeenMoves = m.moves || 0; gmkSeenUpdated = m.updatedAt || -1; },
+  state: function(){ return gmkMatch ? gmkMatch.state : null; },
+  matchId: function(){ return gmkMid; },
+  serialize: function(){ return gmkSerialize(); },
+  applyState: gmkApplyState,
+  pollNow: gmkPollTick,
+  publish: gmkPublish
+};
+gmkBoot();
+</script>
+
 </body>
 </html>
