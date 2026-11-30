@@ -466,9 +466,10 @@ function loadScores() {
   } catch (e) {}
   return {p1: 0, p2: 0, draws: 0};
 }
-function saveScores() { try { localStorage.setItem(SCORE_KEY, JSON.stringify(scores)); } catch (e) {} }
+function saveScores() { if (typeof gnIsFriend === "function" && gnIsFriend()) return; /* GUESS-NUMBER-DUEL: duel scores live in RTDB state, never in solo localStorage */ try { localStorage.setItem(SCORE_KEY, JSON.stringify(scores)); } catch (e) {} }
 function playerName(p) {
   if (mode === "cpu") { return p === 1 ? "Player 1" : "Computer"; }
+  if (typeof gnIsFriend === "function" && gnIsFriend() && typeof gnPlayerName === "function") return gnPlayerName(p); /* GUESS-NUMBER-DUEL: Code Names in a duel */
   return p === 1 ? "Player 1" : "Player 2";
 }
 function getHint(guess, secretNum) {
@@ -485,6 +486,7 @@ function compareCounts(a, b) {
   return "draw";
 }
 function updateScoreboard() {
+  if (typeof gnIsFriend === "function" && gnIsFriend()) { if (typeof gnDuelScoreboard === "function") gnDuelScoreboard(); return; } /* GUESS-NUMBER-DUEL: scoreboard renders from match state in a duel */
   document.getElementById("p1Score").textContent = scores.p1;
   document.getElementById("p2Score").textContent = scores.p2;
   document.getElementById("drawScore").textContent = scores.draws;
@@ -507,6 +509,7 @@ function renderHistory() {
   document.getElementById("guessesLeft").textContent = "Guesses left: " + (MAX_GUESSES - guessCount) + " - Used: " + guessCount;
 }
 function showPass(toPlayer, after) {
+  if (typeof gnIsFriend === "function" && gnIsFriend()) { if (after) after(); return; } /* GUESS-NUMBER-DUEL: no pass-the-phone in an online duel — players are on separate devices */
   pendingNext = after;
   document.getElementById("passText").textContent = "Pass the phone to " + playerName(toPlayer);
   document.getElementById("passOverlay").classList.remove("hidden");
@@ -585,6 +588,7 @@ function finishHalf(found) {
 }
 function finishRound() {
   roundDone = true;
+  var gnDuel = (typeof gnIsFriend === "function" && gnIsFriend()); /* GUESS-NUMBER-DUEL: a duel never touches the solo scores */
   var gA = mode === "cpu" ? "Player 1" : "Player 2";
   var gB = mode === "cpu" ? "Computer" : "Player 1";
   var textA = resultA === 11 ? "failed (11)" : resultA + " guesses";
@@ -592,15 +596,15 @@ function finishRound() {
   var cmp = compareCounts(resultA, resultB);
   var winnerText = "";
   if (cmp === "draw") {
-    scores.draws = scores.draws + 1;
+    if (!gnDuel) scores.draws = scores.draws + 1;
     winnerText = "Round is a draw. Both used " + textA + ".";
   } else if (cmp === "A") {
-    if (mode === "cpu") { scores.p1 = scores.p1 + 1; }
-    else { scores.p2 = scores.p2 + 1; }
+    if (mode === "cpu") { if (!gnDuel) scores.p1 = scores.p1 + 1; }
+    else { if (!gnDuel) scores.p2 = scores.p2 + 1; }
     winnerText = gA + " wins the round with " + textA + " vs " + textB + ".";
   } else {
-    if (mode === "cpu") { scores.p2 = scores.p2 + 1; }
-    else { scores.p1 = scores.p1 + 1; }
+    if (mode === "cpu") { if (!gnDuel) scores.p2 = scores.p2 + 1; }
+    else { if (!gnDuel) scores.p1 = scores.p1 + 1; }
     winnerText = gB + " wins the round with " + textB + " vs " + textA + ".";
   }
   saveScores();
@@ -613,6 +617,7 @@ function finishRound() {
 }
 function handleSet() {
   if (roundDone) { return; }
+  if (typeof gnIsFriend === "function" && gnIsFriend() && typeof gnIsMyTurn === "function" && !gnIsMyTurn()) { return; } /* GUESS-NUMBER-DUEL: only the setter acts in a duel */
   var raw = document.getElementById("secretInput").value.trim();
   var n = Number(raw);
   if (!isValidNumber(n)) {
@@ -624,6 +629,7 @@ function handleSet() {
   guessCount = 0;
   guessHistory = [];
   setMsg("Secret locked. Do not show the screen to the guesser.", "ok");
+  if (typeof gnIsFriend === "function" && gnIsFriend()) { if (typeof gnPostSet === "function") gnPostSet(); return; } /* GUESS-NUMBER-DUEL: the set posts the secret + phase to the match */
   if (mode === "2p") {
     showPass(guesser, function() { showGuessScreen(); });
   } else {
@@ -633,6 +639,7 @@ function handleSet() {
 function handleGuess() {
   if (roundDone) { return; }
   if (mode === "cpu" && guesser === 2) { return; }
+  if (typeof gnIsFriend === "function" && gnIsFriend() && typeof gnIsMyTurn === "function" && !gnIsMyTurn()) { return; } /* GUESS-NUMBER-DUEL: only the guesser acts in a duel */
   var raw = document.getElementById("guessInput").value.trim();
   var n = Number(raw);
   if (!isValidNumber(n)) {
@@ -648,6 +655,7 @@ function handleGuess() {
     document.getElementById("hintBox").textContent = "Correct. Secret was " + secret + ".";
     setMsg("Correct in " + guessCount + " guesses.", "ok");
     finishHalf(true);
+    if (typeof gnAfterLocalMove === "function") gnAfterLocalMove("guessed " + n + " — correct in " + guessCount); /* GUESS-NUMBER-DUEL: every guess posts the full state */
     return;
   }
   if (hint === "higher") {
@@ -661,11 +669,14 @@ function handleGuess() {
     document.getElementById("hintBox").textContent = "Out of guesses. Secret was " + secret + ".";
     setMsg("No guesses left. Secret was " + secret + ".", "err");
     finishHalf(false);
+    if (typeof gnAfterLocalMove === "function") gnAfterLocalMove("used all 10 guesses (half over)"); /* GUESS-NUMBER-DUEL: every guess posts the full state */
     return;
   }
+  if (typeof gnAfterLocalMove === "function") gnAfterLocalMove("guessed " + n + " (" + hint + ")"); /* GUESS-NUMBER-DUEL: every guess posts the full state */
   document.getElementById("guessInput").focus();
 }
 function cpuGuessStep() {
+  if (typeof gnIsFriend === "function" && gnIsFriend()) return; /* GUESS-NUMBER-DUEL: the AI never moves in a duel — the opponent's move arrives by poll */
   if (roundDone) { return; }
   if (!(mode === "cpu" && guesser === 2)) { return; }
   if (guessCount >= MAX_GUESSES) { return; }
@@ -695,6 +706,7 @@ function cpuGuessStep() {
   cpuTimer = setTimeout(cpuGuessStep, 900);
 }
 function startRound() {
+  if (typeof gnIsFriend === "function" && gnIsFriend()) return; /* GUESS-NUMBER-DUEL: a duel round starts by accept / state, never by the solo restart (gnRestoreSolo clears gnFriend first) */
   if (cpuTimer) { clearTimeout(cpuTimer); cpuTimer = null; }
   half = 1;
   secret = null;
@@ -715,6 +727,7 @@ function startRound() {
   }
 }
 function goHalf2() {
+  if (typeof gnIsFriend === "function" && gnIsFriend()) return; /* GUESS-NUMBER-DUEL: halves advance by post in a duel, never by the Continue button */
   if (cpuTimer) { clearTimeout(cpuTimer); cpuTimer = null; }
   half = 2;
   secret = null;
@@ -798,5 +811,738 @@ startRound();
   start.addEventListener('click',function(){if(p.parentNode)p.parentNode.removeChild(p);});
 }catch(e){}})();
 </script>
+<script>
+/* GUESS-THE-NUMBER-DUEL-2026-11-29 — turn-based Duel layer (Holo 2026-11-29 11:48).
+   Mirrors the Cribbage cb* layer + the Bowling bw* join: same RTDB shapes
+   (turnMatches + notifications notice), same fail-soft pattern (api -> null on any
+   failure; callers toast, never claim success), same Pool pf* auth (the hub's
+   FLAT record {uid, idToken, refreshToken, email, exp} — NOT the Firebase-SDK
+   {user, token} shape; the Bowling bwFreshToken bug was exactly this).
+   Solo untouched: none of this runs unless gnFriend is true, which only the
+   match entry points below ever set. Hub part (TURN_GAMES entry,
+   handIntoGuessNumber, match view) + rules R4 (add 'guess-the-number-duel'
+   to the turnMatches .validate state branch + game list, like Battleship)
+   are separate — until R4 publishes, duel creation / accept / moves are
+   denied by the live rules.
+
+   TURN STRUCTURE (a "move" = each player action that changes state):
+   - The match is hub-created with state {phase:'setup', difficulty}.
+     FIRST = ACCEPTER (Pool/Bowling pattern): the accepter sets the secret
+     for half 1, so the challenged player moves first. Solo P1 = accepter
+     (xUid/bUid), solo P2 = challenger (oUid/aUid) — the game's own
+     half-1/half-2 role swap maps onto this directly.
+   - Accept is game-side (Battleship pattern): the accepter's client posts
+     the initial state {phase:'set1', ...} + status 'playing' (bUid may flip
+     waiting->playing). The secret itself is NOT auto-generated: the setter
+     picks their own number (that is the game — like choosing a secret in
+     pass-and-play), typed into the masked input and posted by gnPostSet.
+   - Set: the setter locks a secret (1-100) — one POST, phase set->guess,
+     turn passes to the guesser. Guess: each guess is one POST (turn stays
+     with the guesser for all 10). Half end (correct, or 10 used = counts
+     as 11): the guesser's post carries the transition to the next set
+     phase (turn stays with that player — they set next) or to 'done'.
+   - Round = two halves, fewer guesses wins; equal = draw. The winner
+     POSTs status 'won' (or 'draw') with the final state. Scores in state
+     are rounds won per uid (+ draws); a duel match is ONE round.
+   - Hidden secret: the full state (both secrets) lives in RTDB; each
+     client renders ONLY what its player should see. The current half's
+     secret NEVER renders in the DOM — not in the hint, history, turn
+     line, duel bar or messages. A finished half's secret IS revealed
+     (the half-result line, same as solo). The setter watches the
+     opponent's guesses + hints live; the guesser sees only guesses +
+     hints. Difficulty is locked to the match (challenger picks in the
+     pop-up, default Normal) and recorded in state; it has no gameplay
+     effect in a duel (range 1-100 and 10 guesses are fixed in the file).
+   - Rematch goes through the hub (Rooms / match view) with firstUid
+     alternation — the game derives P1 from xUid, so a swapped rematch
+     row just works. There is no in-game Rematch button in this game;
+     Next Round / Restart / Reset Scores are hidden in a duel. */
+var GN_GAME = "guess-the-number-duel";
+var GN_POLL_MS = 4000;
+var GN_LS_MATCH = "gn_duel_match";
+var GN_AUTH_KEY = "holos-firebase-auth";
+var GN_RTDB = "https://holos-arcade-default-rtdb.firebaseio.com";
+var GN_API_KEY = "AIzaSyB14R-XM3k7Nab5kgizi3joOK_pI-uK9Ak";
+var gnFriend = false;
+var gnMatch = null;
+var gnMid = null;
+var gnContext = null;
+var gnPollTimer = null;
+var gnSeenMoves = -1;
+var gnSeenUpdated = -1;
+var gnBusy = false;
+var gnLiveName = {};
+var gnMatchList = {};
+var gnMyNameCache = null;
+var gnLastCell = -1;
+var gnLastPhase = null;
+var gnModePanel = null;
+var gnSoloNote = null;
+
+function gnIsFriend(){ return !!gnFriend; }
+function gnAuth(){ try{ return JSON.parse(localStorage.getItem(GN_AUTH_KEY) || "null"); }catch(e){ return null; } }
+function gnUid(){ var a = gnAuth(); return a ? (a.uid || null) : null; }
+function gnMyName(){
+  if(gnMyNameCache) return gnMyNameCache;
+  if(gnMatch){ var me = gnUid(); if(me === gnMatch.aUid && gnMatch.aName) return gnMatch.aName; if(me === gnMatch.bUid && gnMatch.bName) return gnMatch.bName; }
+  return "A player";
+}
+function gnRefreshMyName(){
+  var me = gnUid(); if(!me) return;
+  gnApi("GET", "/users/" + encodeURIComponent(me)).then(function(u){
+    if(u && (u.username || u.name)){ gnMyNameCache = String(u.username || u.name); }
+  });
+}
+function gnP1Uid(m){ m = m || gnMatch; return m ? (m.xUid || m.bUid || null) : null; }
+function gnP2Uid(m){ m = m || gnMatch; return m ? (m.oUid || m.aUid || null) : null; }
+function gnOppUid(m){ var me = gnUid(); return (m && m.aUid === me) ? m.bUid : (m ? m.aUid : null); }
+function gnOppName(m){
+  var opp = gnOppUid(m);
+  if(opp && gnLiveName[opp]) return gnLiveName[opp];
+  if(!m) return "your opponent";
+  var me = gnUid();
+  return (m.aUid === me) ? (m.bName || "your opponent") : (m.aName || "your opponent");
+}
+function gnOppShortName(){ return gnOppName(gnMatch); }
+function gnRefreshLiveName(uid){
+  if(!uid) return;
+  gnApi("GET", "/users/" + encodeURIComponent(uid)).then(function(u){
+    if(u && (u.username || u.name)){ gnLiveName[uid] = String(u.username || u.name); gnRenderDuelChrome(); }
+  });
+}
+function gnPlayerName(p){
+  var me = gnUid();
+  var uid = (p === 1) ? gnP1Uid() : gnP2Uid();
+  if(uid && uid === me) return "You";
+  if(p === 1) return (gnMatch && gnMatch.bName) || "Player 1";
+  return (gnMatch && gnMatch.aName) || "Player 2";
+}
+function gnIsMyTurn(){ return !!(gnFriend && gnMatch && gnMatch.status === "playing" && gnMatch.turn === gnUid()); }
+
+/* ---- auth + API (Pool pfAuth / pfFreshToken / pfApi — the FLAT record) ---- */
+function gnFreshToken(){
+  var a = gnAuth(); if(!a) return Promise.resolve(null);
+  if(a.exp && a.exp > Date.now() + 60000) return Promise.resolve(a.idToken);
+  if(!a.refreshToken) return Promise.resolve(null);
+  return fetch("https://securetoken.googleapis.com/v1/token?key=" + GN_API_KEY, {method:"POST", headers:{"Content-Type":"application/x-www-form-urlencoded"}, body:"grant_type=refresh_token&refresh_token=" + encodeURIComponent(a.refreshToken)})
+    .then(function(r){ return r.json(); })
+    .then(function(j){ if(j && j.id_token){ a.idToken = j.id_token; a.refreshToken = j.refresh_token || a.refreshToken; a.exp = Date.now() + ((parseInt(j.expires_in, 10) || 3600) * 1000); try{ localStorage.setItem(GN_AUTH_KEY, JSON.stringify(a)); }catch(e){} return a.idToken; } return null; })
+    .catch(function(){ return null; });
+}
+function gnApi(method, path, body){
+  return gnFreshToken().then(function(tok){
+    if(!tok) return null;
+    var opts = {method: method, headers: {"Content-Type":"application/json"}};
+    if(body !== undefined) opts.body = JSON.stringify(body);
+    return fetch(GN_RTDB + path + ".json?auth=" + encodeURIComponent(tok), opts)
+      .then(function(r){ return r.ok ? r.json().catch(function(){ return true; }) : null; })
+      .catch(function(){ return null; });
+  }).catch(function(){ return null; });
+}
+function gnToast(msg){ try{ setMsg(msg, ""); }catch(e){} }
+function gnNeedUpdate(){ gnToast("⚠️ That didn’t save — one more Arcade update is needed before this Duel will sync."); }
+function gnEsc(s){ return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+
+/* ---- serialize / apply ---- */
+function gnPhase(){
+  if(roundDone) return "done";
+  if(secret === null || secret === undefined) return half === 1 ? "set1" : "set2";
+  return half === 1 ? "guess1" : "guess2";
+}
+function gnTurnUidFor(ph){
+  if(ph === "set1" || ph === "guess2") return gnP1Uid();
+  if(ph === "guess1" || ph === "set2") return gnP2Uid();
+  return null;
+}
+function gnWinnerUid(){
+  if(!roundDone) return null;
+  var cmp = compareCounts(resultA, resultB);
+  if(cmp === "A") return gnP2Uid(); /* half 1's guesser (P2) used fewer */
+  if(cmp === "B") return gnP1Uid(); /* half 2's guesser (P1) used fewer */
+  return null;
+}
+function gnHist(arr){ return (arr || []).map(function(h){ return {guess: h.guess, hint: h.hint}; }); }
+function gnSerialize(){
+  var st0 = (gnMatch && gnMatch.state) || {};
+  var ph = gnPhase();
+  var p1 = gnP1Uid(), p2 = gnP2Uid();
+  var sc = {};
+  sc[p1] = (st0.scores && st0.scores[p1]) || 0;
+  sc[p2] = (st0.scores && st0.scores[p2]) || 0;
+  sc.draws = (st0.scores && st0.scores.draws) || 0;
+  var st = {
+    phase: ph, half: half,
+    difficulty: st0.difficulty || "normal",
+    secret1: half === 1 ? secret : (st0.secret1 != null ? st0.secret1 : null),
+    secret2: half === 2 ? secret : (st0.secret2 != null ? st0.secret2 : null),
+    guesses1: half === 1 ? gnHist(guessHistory) : (st0.guesses1 || []),
+    guesses2: half === 2 ? gnHist(guessHistory) : (st0.guesses2 || []),
+    count1: resultA, count2: resultB,
+    scores: sc,
+    winnerUid: (ph === "done") ? gnWinnerUid() : (st0.winnerUid || null),
+    turnUid: gnTurnUidFor(ph)
+  };
+  return st;
+}
+function gnApplyState(st){
+  if(!st || typeof st !== "object") return;
+  try{ if(cpuTimer){ clearTimeout(cpuTimer); cpuTimer = null; } }catch(e){}
+  half = st.half || 1;
+  resultA = (st.count1 != null ? st.count1 : null);
+  resultB = (st.count2 != null ? st.count2 : null);
+  secret = (half === 1 ? st.secret1 : st.secret2);
+  if(secret == null) secret = null;
+  var g = (half === 1 ? st.guesses1 : st.guesses2) || [];
+  guessHistory = gnHist(g);
+  guessCount = guessHistory.length;
+  setter = (half === 1 ? 1 : 2);
+  guesser = (half === 1 ? 2 : 1);
+  roundDone = (st.phase === "done");
+  gnRenderDuel();
+}
+function gnNormalizeState(m){
+  if(!m.state || typeof m.state !== "object") m.state = {};
+  if(!m.state.phase) m.state.phase = "setup";
+  if(!m.state.difficulty) m.state.difficulty = "normal";
+}
+
+/* ---- publish ---- */
+function gnBasePatch(){
+  var me = gnUid(), now = Date.now();
+  var st = gnSerialize();
+  var status = "playing", winner = (gnMatch ? (gnMatch.winner || null) : null);
+  if(st.phase === "done"){
+    var w = gnWinnerUid();
+    if(w){ status = "won"; winner = w; st.scores[w] = (st.scores[w] || 0) + 1; }
+    else { status = "draw"; winner = null; st.scores.draws = (st.scores.draws || 0) + 1; }
+    st.winnerUid = w;
+  }
+  return {
+    state: st,
+    turn: st.turnUid,
+    status: status, winner: winner,
+    lastMoveAt: now, lastMoveBy: me, lastMoveCell: gnLastCell,
+    history: ((gnMatch.history || []).slice(-19)), moves: (gnMatch.moves || 0) + 1, updatedAt: now
+  };
+}
+function gnApplyPatchLocally(patch){
+  gnMatch.state = patch.state; gnMatch.turn = patch.turn; gnMatch.status = patch.status;
+  gnMatch.winner = patch.winner; gnMatch.lastMoveAt = patch.lastMoveAt; gnMatch.lastMoveBy = patch.lastMoveBy;
+  gnMatch.lastMoveCell = patch.lastMoveCell; gnMatch.history = patch.history; gnMatch.moves = patch.moves;
+  gnMatch.updatedAt = patch.updatedAt;
+  gnSeenMoves = patch.moves; gnSeenUpdated = patch.updatedAt;
+  gnMatchList[gnMid] = gnMatch;
+}
+function gnPublish(patch, verb){
+  if(!gnMatch || !gnMid || gnBusy) return Promise.resolve(false);
+  if(verb) patch.history.push(verb);
+  gnBusy = true;
+  gnApplyPatchLocally(patch); /* optimistic: the bar + board render the posted state at once */
+  gnRenderDuel();
+  function attempt(n){
+    return gnApi("PATCH", "/turnMatches/" + encodeURIComponent(gnMid), patch).then(function(out){
+      if(out){ gnBusy = false; return true; }
+      if(n > 1) return attempt(n - 1);
+      gnBusy = false; gnNeedUpdate(); gnRefreshFromServer(); return false;
+    }).catch(function(){ if(n > 1) return attempt(n - 1); gnBusy = false; gnNeedUpdate(); gnRefreshFromServer(); return false; });
+  }
+  return attempt(3);
+}
+function gnRefreshFromServer(){
+  if(!gnMid) return;
+  gnApi("GET", "/turnMatches/" + encodeURIComponent(gnMid)).then(function(m){
+    if(!m || typeof m !== "object") return;
+    gnNormalizeState(m);
+    gnMatch = m; gnSeenMoves = m.moves || 0; gnSeenUpdated = m.updatedAt || 0;
+    if(m.state) gnApplyState(m.state);
+    gnRenderDuel();
+  });
+}
+function gnPostSet(){
+  if(!gnFriend || !gnMatch || !gnMid) return;
+  if(gnMatch.status !== "playing") return;
+  gnLastCell = -1;
+  var patch = gnBasePatch();
+  gnPublish(patch, half === 1 ? "set a secret number" : "set a secret number (half 2)");
+  gnRenderDuel();
+}
+function gnAfterLocalMove(verb){
+  if(!gnFriend || !gnMatch || !gnMid) return;
+  if(gnMatch.status !== "playing") return;
+  if(guessHistory.length) gnLastCell = guessHistory[guessHistory.length - 1].guess;
+  /* Half 1 just ended (the local finishHalf set resultA): advance to half 2
+     NOW — the post carries the transition, there is no Continue tap in a
+     duel. Stash the finished half's guess list first: the serialize below
+     reads the other half from gnMatch.state, and the local guess list is
+     about to be cleared for half 2. (secret1 is already in state — it was
+     posted at the set and refreshed by every guess post.) */
+  if(half === 1 && resultA !== null && !roundDone){
+    gnMatch.state.guesses1 = gnHist(guessHistory);
+    half = 2; secret = null; guessCount = 0; guessHistory = [];
+    setter = 2; guesser = 1;
+  }
+  var patch = gnBasePatch();
+  gnPublish(patch, verb || "guessed");
+  gnRenderDuel();
+}
+
+/* ---- accept / join / poll ---- */
+function gnResetLocalRound(){
+  try{ if(cpuTimer){ clearTimeout(cpuTimer); cpuTimer = null; } }catch(e){}
+  half = 1; secret = null; guessCount = 0; guessHistory = [];
+  resultA = null; resultB = null; roundDone = false;
+  setter = 1; guesser = 2;
+  try{
+    document.getElementById("halfResult").classList.add("hidden");
+    document.getElementById("halfResult").textContent = "";
+    setMsg("", "");
+  }catch(e){}
+}
+function gnAccept(){
+  var me = gnUid();
+  if(!me || !gnMatch || gnMatch.status !== "waiting" || gnMatch.bUid !== me) return Promise.resolve(false);
+  if(gnBusy) return Promise.resolve(false);
+  /* Player 1 (xUid) sets first: gnResetLocalRound sets setter = 1, so the
+     first set goes to the row's xUid — in a fresh challenge that is me, in a
+     rematch it may be the challenger (firstUid alternation). */
+  var firstUid = (gnMatch.xUid || me);
+  var firstIsMe = (firstUid === me);
+  gnResetLocalRound();
+  var now = Date.now();
+  var patch = { state: gnSerialize(), status: "playing", turn: firstUid, updatedAt: now,
+    lastMoveAt: now, lastMoveBy: me, lastMoveCell: -1,
+    history: ((gnMatch.history || []).slice(-19)).concat(["accepted — " + (firstIsMe ? gnMyName() : gnOppName(gnMatch)) + " sets first"]),
+    moves: (gnMatch.moves || 0) + 1 };
+  gnBusy = true;
+  return gnApi("PATCH", "/turnMatches/" + encodeURIComponent(gnMid), patch).then(function(out){
+    gnBusy = false;
+    if(!out){ gnNeedUpdate(); return false; }
+    gnApplyPatchLocally(patch);
+    gnStartPoll();
+    setMsg(firstIsMe ? "Your turn — set a secret number from 1 to 100." : "Accepted — " + gnOppName(gnMatch) + " sets the secret number first.", "ok");
+    gnRenderDuel();
+    return true;
+  }).catch(function(){ gnBusy = false; gnNeedUpdate(); return false; });
+}
+function gnJoinMatch(mid){
+  var me = gnUid();
+  if(!me){ setMsg("Sign in to the Arcade to play a duel — duels need your Arcade account.", ""); return Promise.resolve(false); }
+  return gnApi("GET", "/turnMatches/" + encodeURIComponent(mid)).then(function(m){
+    if(!m || typeof m !== "object" || m.game !== GN_GAME){ setMsg("⚠️ That duel couldn’t be found — it may have ended, or it isn’t yours.", "err"); return false; }
+    if(m.aUid !== me && m.bUid !== me){ setMsg("⚠️ That duel already started — only the two players can open it.", "err"); return false; }
+    gnNormalizeState(m);
+    if((m.status === "playing" || m.status === "waiting") && m.updatedAt && (Date.now() - m.updatedAt) > 7 * 86400000){
+      gnApi("PATCH", "/turnMatches/" + encodeURIComponent(mid), {status: "expired", updatedAt: Date.now()});
+      m.status = "expired";
+    }
+    if(m.status === "expired"){ setMsg("⏳ This duel expired — challenge again any time.", ""); return false; }
+    if(m.status === "declined"){ setMsg("⚠️ This duel was declined.", "err"); return false; }
+    if(m.status === "left"){ setMsg("⚠️ This duel ended — a player left.", "err"); return false; }
+    gnMatchList[mid] = m; gnMid = mid; gnMatch = m;
+    gnSeenMoves = m.moves || 0; gnSeenUpdated = m.updatedAt || 0;
+    try{ localStorage.setItem(GN_LS_MATCH, mid); }catch(e){}
+    gnEnterFriend();
+    gnRefreshMyName();
+    if(m.status === "waiting"){
+      if(m.bUid === me){ return gnAccept(); }
+      gnResetLocalRound();
+      setMsg("Waiting for " + gnOppName(m) + " to accept…", "");
+      gnRenderDuel();
+      gnStartPoll();
+      return true;
+    }
+    if(m.state && m.state.phase && m.state.phase !== "setup") gnApplyState(m.state);
+    else { gnResetLocalRound(); }
+    if(m.status === "won" || m.status === "draw"){ gnShowDuelEnd(); }
+    else { setMsg(gnIsMyTurn() ? ("Your turn — " + gnTurnHint()) : ("Waiting for " + gnOppName(m) + "…"), ""); }
+    gnRefreshLiveName(gnOppUid(m));
+    gnStartPoll();
+    gnRenderDuel();
+    return true;
+  });
+}
+function gnStartPoll(){ gnStopPoll(); gnPollTimer = setInterval(gnPollTick, GN_POLL_MS); }
+function gnStopPoll(){ if(gnPollTimer){ clearInterval(gnPollTimer); gnPollTimer = null; } }
+function gnPollTick(){
+  if(!gnMatch || !gnMid) return;
+  if(document.hidden) return;
+  if(gnMatch.status !== "waiting" && gnMatch.status !== "playing") return;
+  gnApi("GET", "/turnMatches/" + encodeURIComponent(gnMid)).then(function(m){
+    if(!m || typeof m !== "object") return;
+    if(m.updatedAt === gnSeenUpdated && (m.moves || 0) === gnSeenMoves) return;
+    var wasStatus = gnMatch.status, wasTurn = gnMatch.turn;
+    gnNormalizeState(m);
+    gnMatch = m; gnSeenMoves = m.moves || 0; gnSeenUpdated = m.updatedAt || 0;
+    if((m.status === "playing" || m.status === "waiting") && m.updatedAt && (Date.now() - m.updatedAt) > 7 * 86400000){
+      gnApi("PATCH", "/turnMatches/" + encodeURIComponent(gnMid), {status: "expired", updatedAt: Date.now()});
+      m.status = "expired";
+    }
+    if(m.status === "won" || m.status === "draw"){ gnApplyMatch(m); gnShowDuelEnd(); return; }
+    if(m.status === "left" || m.status === "declined"){
+      setMsg(gnOppName(m) + " " + (m.status === "left" ? "left the duel." : "declined the duel."), "");
+      gnStopPoll(); gnRestoreSolo(); return;
+    }
+    if(m.status === "expired"){ setMsg("⏳ This duel expired — challenge again any time.", ""); gnStopPoll(); gnRestoreSolo(); return; }
+    if(m.status === "playing" && wasStatus === "waiting"){
+      setMsg(gnOppName(m) + " accepted! " + (m.turn === gnUid() ? "Your turn — set a secret number." : "They set first — watch for the guesses."), "ok");
+    }
+    if(m.status === "playing" && m.turn === gnUid() && wasTurn !== gnUid()) setMsg("Your turn — " + gnTurnHint(), "ok");
+    gnApplyMatch(m);
+  });
+}
+function gnApplyMatch(m){
+  if(!gnMatch) return;
+  if(m.state && m.state.phase && m.state.phase !== "setup") gnApplyState(m.state);
+  gnRenderDuel();
+}
+function gnTurnHint(){
+  var st = gnMatch && gnMatch.state;
+  var ph = st ? st.phase : gnPhase();
+  if(ph === "set1" || ph === "set2") return "set a secret number (1–100).";
+  if(ph === "guess1" || ph === "guess2") return "guess the number.";
+  return "your move.";
+}
+function gnDuelEndText(){
+  var st = (gnMatch && gnMatch.state) || {};
+  var me = gnUid();
+  var w = st.winnerUid || (gnMatch && gnMatch.winner) || null;
+  var c1 = st.count1, c2 = st.count2;
+  var myCount = (me === gnP1Uid()) ? c2 : c1;
+  var oppCount = (me === gnP1Uid()) ? c1 : c2;
+  function fmt(c){ return c === 11 ? "failed (11)" : (c + " guesses"); }
+  if(w){
+    var won = (w === me);
+    return (won ? "🏆 You win the duel! " : "👤 " + gnOppName(gnMatch) + " wins the duel. ") +
+      "You: " + fmt(myCount) + " vs " + gnOppShortName() + ": " + fmt(oppCount) + ". " +
+      "Rematch from the Rooms page — the rematch alternates who sets first.";
+  }
+  return "🤝 Round is a draw. Both used " + fmt(c1) + ". Rematch from the Rooms page — the rematch alternates who sets first.";
+}
+function gnShowDuelEnd(){
+  try{
+    setMsg(gnDuelEndText(), "ok");
+    gnRenderDuel();
+  }catch(e){}
+}
+
+/* Notices use the Pool pfNotice path — POST /users/<uid>/notifications with
+   a type-'turn' notice (the hub pops it
+   bottom-right + lists it in Inbox; 'turn' is already in the R3
+   notifications allow-list: hasChildren type/title/body/createdAt, title
+   ≤120, body ≤600). The old /dmInbox/<uid>/msgs path is a TOP-LEVEL
+   /dmInbox node — live R3 has NO top-level /dmInbox rule (the only
+   dmInbox rule is nested under users/$uid/dmInbox/$threadId, with a
+   validate expecting withUid/withName/lastMessageAt/unread), so those
+   writes were DENIED live; the jsdom probes only "proved" them because
+   the mock RTDB does not enforce rules. Mirrors Gomoku gmkNotice. */
+function gnNotice(toUid, notice){
+  if(!toUid || !notice) return Promise.resolve(null);
+  var body = {type: String(notice.type || "turn").slice(0, 40), title: String(notice.title || "").slice(0, 120), body: String(notice.body || "").slice(0, 600), createdAt: Date.now(), read: false};
+  if(notice.link) body.link = String(notice.link).slice(0, 120);
+  if(notice.fromName) body.fromName = String(notice.fromName).slice(0, 60);
+  if(notice.fromUid) body.fromUid = String(notice.fromUid).slice(0, 80);
+  return gnApi("POST", "/users/" + encodeURIComponent(toUid) + "/notifications", body);
+}
+
+/* ---- leave ---- */
+function gnLeave(){
+  if(!gnMatch || !gnMid) return Promise.resolve(false);
+  var me = gnUid();
+  var m = gnMatch, mid = gnMid;
+  if(m.status !== "playing" && m.status !== "waiting"){ gnRestoreSolo(); return Promise.resolve(true); }
+  return gnApi("PATCH", "/turnMatches/" + encodeURIComponent(mid), {status: "left", winner: null, updatedAt: Date.now()}).then(function(r){
+    if(r === null){ setMsg("⚠️ That did not save — the new rules publish is still pending. Try again in a moment.", "err"); return false; }
+    var opp = gnOppUid(m);
+    /* Fire-and-forget: a failed notice must not block the Leave (the PATCH
+       above already landed and the solo restore below runs regardless). */
+    gnNotice(opp, {type: "turn", title: gnMyName() + " left your Guess the Number duel", body: gnMyName() + " left your Guess the Number duel (guess-the-number-duel, match " + mid + "). Open it here: game:guess-the-number-duel?match=" + mid, link: "game:guess-the-number-duel?match=" + mid, fromName: gnMyName(), fromUid: me});
+    gnRestoreSolo();
+    setMsg("You left the duel.", "");
+    return true;
+  });
+}
+
+/* ---- duel render (the secret NEVER renders while its half is live) ---- */
+function gnDuelScoreboard(){
+  try{
+    var st = (gnMatch && gnMatch.state) || {};
+    var sc = st.scores || {};
+    var p1 = gnP1Uid(), p2 = gnP2Uid();
+    var p1El = document.getElementById("p1Score"); if(p1El) p1El.textContent = sc[p1] || 0;
+    var p2El = document.getElementById("p2Score"); if(p2El) p2El.textContent = sc[p2] || 0;
+    var dEl = document.getElementById("drawScore"); if(dEl) dEl.textContent = sc.draws || 0;
+    var n1 = document.getElementById("p1Name"); if(n1) n1.textContent = gnPlayerName(1).toUpperCase();
+    var n2 = document.getElementById("p2Name"); if(n2) n2.textContent = gnPlayerName(2).toUpperCase();
+  }catch(e){}
+}
+function gnHalfLine(halfNo){
+  var st = (gnMatch && gnMatch.state) || {};
+  var count = halfNo === 1 ? st.count1 : st.count2;
+  if(count == null) return "";
+  var sec = halfNo === 1 ? st.secret1 : st.secret2;
+  var gName = gnPlayerName(halfNo === 1 ? 2 : 1); /* the guesser of that half */
+  var label = count === 11 ? "failed in 10 (counts as 11)" : count + " guesses";
+  return "Half " + halfNo + " done. Secret was " + sec + ". " + gName + " used " + label + ".";
+}
+function gnRenderDuel(){
+  if(!gnFriend) return;
+  try{
+    var me = gnUid();
+    var st = (gnMatch && gnMatch.state) || {};
+    var status = gnMatch ? gnMatch.status : "playing";
+    var ph = st.phase || "setup";
+    var myTurn = gnIsMyTurn();
+    var opp = gnOppName(gnMatch);
+    gnDuelScoreboard();
+    var phaseEl = document.getElementById("phaseLabel");
+    var turnEl = document.getElementById("turnLabel");
+    var setBox = document.getElementById("setBox");
+    var guessBox = document.getElementById("guessBox");
+    var resBox = document.getElementById("halfResult");
+    var setBtn = document.getElementById("setBtn");
+    var guessBtn = document.getElementById("guessBtn");
+    var guessInput = document.getElementById("guessInput");
+    var secretInput = document.getElementById("secretInput");
+    var setLabel = document.getElementById("setLabel");
+    var hintBox = document.getElementById("hintBox");
+    var msgEl = document.getElementById("msgBox");
+    var nh = document.getElementById("nextHalfBtn"); if(nh) nh.classList.add("hidden");
+    var nr = document.getElementById("nextRoundBtn"); if(nr) nr.classList.add("hidden");
+    var po = document.getElementById("passOverlay"); if(po) po.classList.add("hidden");
+    /* Inputs are cleared only when the phase changes — never on a re-render,
+       or typing would be wiped by a poll tick. */
+    var phaseChanged = (gnLastPhase !== ph);
+    if(phaseChanged){
+      if(secretInput) secretInput.value = "";
+      if(guessInput) guessInput.value = "";
+    }
+    gnLastPhase = ph;
+    if(status === "waiting"){
+      if(phaseEl) phaseEl.textContent = "Duel not started yet";
+      if(turnEl) turnEl.textContent = (gnMatch.bUid === me) ? "Your turn — accept to start" : "Waiting for " + opp + " to accept…";
+      if(setBox) setBox.classList.add("hidden");
+      if(guessBox) guessBox.classList.add("hidden");
+      if(resBox) resBox.classList.add("hidden");
+      gnRenderDuelChrome();
+      return;
+    }
+    var curHalf = st.half || 1;
+    var isSet = (ph === "set1" || ph === "set2");
+    var isGuess = (ph === "guess1" || ph === "guess2");
+    var isDone = (ph === "done");
+    /* Half-result reveal: ONLY a finished half's secret may render. During
+       guess1 nothing is revealed; during set2/guess2 only half 1's; when
+       done, half 2's (which overwrites, as in solo). */
+    var reveal = "";
+    if(isDone) reveal = gnHalfLine(2);
+    else if(curHalf === 2) reveal = gnHalfLine(1);
+    if(reveal){ resBox.classList.remove("hidden"); resBox.textContent = reveal; }
+    else { resBox.classList.add("hidden"); resBox.textContent = ""; }
+    if(isSet){
+      var sName = gnPlayerName(setter), gName = gnPlayerName(guesser);
+      if(phaseEl) phaseEl.textContent = "Half " + curHalf + " of 2 — " + sName + " sets, " + gName + " guesses";
+      if(turnEl) turnEl.textContent = sName + " to set a secret number";
+      if(setLabel) setLabel.textContent = sName + ": secret number 1 to 100 (hidden entry)";
+      if(setBox) { if(myTurn) setBox.classList.remove("hidden"); else setBox.classList.add("hidden"); } /* the waiter never sees the set box — only the waiting line */
+      if(guessBox) guessBox.classList.add("hidden");
+      if(secretInput) secretInput.disabled = !myTurn;
+      if(setBtn) setBtn.disabled = !myTurn;
+      if(msgEl) setMsg(myTurn ? "Lock a secret number from 1 to 100. The guesser never sees it until the half ends." : "Waiting for " + opp + " to lock a secret number.", myTurn ? "" : "");
+      if(myTurn && phaseChanged && secretInput){ try{ secretInput.focus(); }catch(e){} }
+    } else if(isGuess){
+      var ggName = gnPlayerName(guesser);
+      if(phaseEl) phaseEl.textContent = "Half " + curHalf + " of 2 — " + ggName + " is guessing";
+      if(turnEl) turnEl.textContent = ggName + " to guess";
+      if(setBox) setBox.classList.add("hidden");
+      if(guessBox) guessBox.classList.remove("hidden");
+      if(guessInput) guessInput.disabled = !myTurn;
+      if(guessBtn) guessBtn.disabled = !myTurn;
+      /* Hint box: hints only, never the secret number. A "correct" hint
+         can only appear once the half is over (the post already moved the
+         phase on), so it renders as plain "Correct!" here. */
+      try{
+        renderHistory();
+        var last = guessHistory.length ? guessHistory[guessHistory.length - 1] : null;
+        if(!last) hintBox.textContent = "Make a guess";
+        else if(last.hint === "higher") hintBox.textContent = "Higher — secret is higher than " + last.guess;
+        else if(last.hint === "lower") hintBox.textContent = "Lower — secret is lower than " + last.guess;
+        else hintBox.textContent = "Correct!";
+      }catch(e){}
+      if(myTurn){
+        if(phaseChanged && msgEl) setMsg("Your turn — guess a number from 1 to 100.", "ok");
+        if(phaseChanged && guessInput){ try{ guessInput.focus(); }catch(e){} }
+      } else if(msgEl){
+        setMsg(opp + " is guessing — watch the hints.", "");
+      }
+    } else if(isDone){
+      if(phaseEl) phaseEl.textContent = "Both halves done";
+      if(turnEl) turnEl.textContent = "Round over";
+      if(setBox) setBox.classList.add("hidden");
+      if(guessBox) guessBox.classList.remove("hidden");
+      if(guessInput) guessInput.disabled = true;
+      if(guessBtn) guessBtn.disabled = true;
+      try{
+        renderHistory();
+        var last2 = guessHistory.length ? guessHistory[guessHistory.length - 1] : null;
+        if(!last2) hintBox.textContent = "Make a guess";
+        else if(last2.hint === "higher") hintBox.textContent = "Higher — secret is higher than " + last2.guess;
+        else if(last2.hint === "lower") hintBox.textContent = "Lower — secret is lower than " + last2.guess;
+        else hintBox.textContent = "Correct!";
+      }catch(e){}
+      if(msgEl) setMsg(gnDuelEndText(), "ok");
+    }
+    gnRenderDuelChrome();
+  }catch(e){}
+}
+
+/* ---- duel chrome ---- */
+function gnEnsureDuelBar(){
+  try{
+    if(document.getElementById("gnDuelBar")) return;
+    var st = document.createElement("style");
+    st.textContent = ".gn-duelbar{background:#241638;border:3px solid #9b5de5;box-shadow:5px 5px 0 #000;padding:10px 12px;margin-bottom:12px;font-size:14px}.gn-duel-line{display:flex;justify-content:space-between;gap:4px 8px;align-items:baseline;flex-wrap:wrap}.gn-duel-line strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gn-duel-turn{color:#4cc9f0;font-weight:700;white-space:nowrap}.gn-duel-actions{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.gn-duel-actions button{flex:1;min-height:36px;font-size:13px}";
+    document.head.appendChild(st);
+    var bar = document.createElement("div");
+    bar.className = "gn-duelbar"; bar.id = "gnDuelBar"; bar.style.display = "none";
+    bar.innerHTML = '<div class="gn-duel-line"><strong id="gnDuelVs">👥 Duel</strong><span class="gn-duel-turn" id="gnDuelTurn"></span></div><div class="gn-duel-actions"><button class="dark" id="gnLeaveBtn" type="button">🚪 Leave duel</button></div>';
+    var wrap = document.querySelector(".wrap");
+    var firstPanel = wrap ? wrap.querySelector(".panel") : null;
+    if(wrap && firstPanel) wrap.insertBefore(bar, firstPanel);
+    else if(wrap) wrap.insertBefore(bar, wrap.firstChild);
+    else document.body.appendChild(bar);
+    var lb = document.getElementById("gnLeaveBtn");
+    if(lb) lb.addEventListener("click", function(){ gnLeave(); });
+  }catch(e){}
+}
+function gnEnterFriend(){
+  gnFriend = true;
+  try{ document.body.classList.add("gn-friend"); }catch(e){}
+  try{ if(cpuTimer){ clearTimeout(cpuTimer); cpuTimer = null; } }catch(e){}
+  mode = "2p"; /* a duel is always 2-player; the vs-Computer mode never runs here */
+  try{
+    document.getElementById("mode2p").className = "blue active";
+    document.getElementById("modeCpu").className = "dark";
+  }catch(e){}
+  try{
+    var rb = document.getElementById("restartBtn");
+    gnModePanel = rb ? rb.closest(".panel") : null;
+    if(gnModePanel) gnModePanel.style.display = "none"; /* mode + restart + reset live in this panel */
+  }catch(e){}
+  try{
+    var sub = document.querySelector(".sub");
+    if(sub) sub.textContent = "Online duel — fewer guesses wins the round.";
+    var notes = document.querySelectorAll(".wrap > p.small");
+    for(var i = 0; i < notes.length; i++){
+      if((notes[i].textContent || "").indexOf("share one phone") !== -1){ gnSoloNote = notes[i]; gnSoloNote.style.display = "none"; }
+    }
+  }catch(e){}
+  try{
+    var po = document.getElementById("passOverlay");
+    if(po && !po.classList.contains("hidden")) hidePass(); /* a stale solo pass overlay must not sit over the duel */
+  }catch(e){}
+  gnEnsureDuelBar();
+  gnRenderDuelChrome();
+}
+function gnRenderDuelChrome(){
+  if(!gnFriend) return;
+  try{
+    var me = gnUid(), oppName = gnOppName(gnMatch);
+    var bar = document.getElementById("gnDuelBar");
+    if(bar){
+      bar.style.display = "";
+      var vs = document.getElementById("gnDuelVs");
+      if(vs) vs.textContent = "👥 Duel vs " + oppName;
+      var turn = document.getElementById("gnDuelTurn");
+      if(turn){
+        if(!gnMatch) turn.textContent = "";
+        else if(gnMatch.status === "waiting") turn.textContent = gnMatch.bUid === me ? "Your set — accept to start" : "Waiting for " + oppName + " to accept…";
+        else if(gnMatch.status === "playing"){
+          var st = gnMatch.state || {};
+          var ph = st.phase || "";
+          var what = (ph === "set1" || ph === "set2") ? "set a secret" : (ph === "guess1" || ph === "guess2") ? "guess" : "play";
+          turn.textContent = gnMatch.turn === me ? ("Your turn — " + what) : (oppName + "'s turn — " + what);
+        }
+        else if(gnMatch.status === "won") turn.textContent = (gnMatch.winner === me ? "You win!" : oppName + " wins");
+        else if(gnMatch.status === "draw") turn.textContent = "Draw";
+        else turn.textContent = gnMatch.status;
+      }
+    }
+    if(nb) nb.disabled = !(gnMatch && gnMatch.status === "playing" && gnMatch.turn !== me);
+  }catch(e){}
+}
+function gnRestoreSoloChrome(){
+  try{
+    if(gnModePanel) gnModePanel.style.display = "";
+    var sub = document.querySelector(".sub");
+    if(sub) sub.textContent = "Pass and play number battle. Fewer guesses wins the round.";
+    if(gnSoloNote) gnSoloNote.style.display = "";
+  }catch(e){}
+}
+function gnRestoreSolo(){
+  gnStopPoll(); gnMatch = null; gnMid = null; gnContext = null;
+  gnSeenMoves = -1; gnSeenUpdated = -1; gnLastCell = -1; gnLastPhase = null;
+  gnFriend = false;
+  try{ localStorage.removeItem(GN_LS_MATCH); }catch(e){}
+  try{ document.body.classList.remove("gn-friend"); }catch(e){}
+  try{ var bar = document.getElementById("gnDuelBar"); if(bar) bar.style.display = "none"; }catch(e){}
+  gnRestoreSoloChrome();
+  startRound();
+}
+
+/* ---- entry points + boot ---- */
+function gnOpenMatch(mid){
+  if(!mid) return Promise.resolve(false);
+  gnContext = {kind: "match"};
+  return gnJoinMatch(mid);
+}
+function gnOpenChallenge(o){
+  gnContext = {kind: "challenge", uid: o.uid, name: o.name || "a friend"};
+  if(o.mid) return gnOpenMatch(o.mid);
+  setMsg("Challenge ready — pick a friend in the Arcade to send it.", "");
+  return Promise.resolve(false);
+}
+function gnOpenRematch(d){
+  gnContext = {kind: "rematch", rematchOf: d.rematchOf, firstUid: d.firstUid || null, oppUid: d.oppUid, oppName: d.oppName};
+  if(d.mid) return gnOpenMatch(d.mid);
+  return Promise.resolve(false);
+}
+function gnBoot(){
+  function post(msg){ try{ if(window.parent && window.parent !== window) window.parent.postMessage(msg, "*"); }catch(e){} }
+  post({type: "holo-gn-ready", game: GN_GAME, mid: gnMid || null});
+  window.addEventListener("message", function(ev){
+    var d = ev && ev.data;
+    if(!d || typeof d !== "object") return;
+    if(d.type === "holo-gn-match" && d.mid) gnOpenMatch(d.mid);
+    else if(d.type === "holo-gn-challenge" && d.uid) gnOpenChallenge({uid: d.uid, name: d.name || "a friend", mid: d.mid || null});
+    else if(d.type === "holo-gn-rematch" && d.rematchOf) gnOpenRematch(d);
+  });
+  gnRefreshMyName();
+  var q = new URLSearchParams(location.search || "");
+  var mid = q.get("match");
+  if(mid){ gnOpenMatch(mid); return; }
+  var stored = null;
+  try{ stored = localStorage.getItem(GN_LS_MATCH); }catch(e){}
+  if(stored) gnOpenMatch(stored);
+}
+window.holoGuessNumber = {
+  isFriend: gnIsFriend,
+  openMatch: gnOpenMatch,
+  openChallenge: gnOpenChallenge,
+  openRematch: gnOpenRematch,
+  accept: gnAccept,
+  leave: gnLeave,
+  rematch: function(){ setMsg("Rematch from the Rooms page — the rematch alternates who sets first.", ""); return Promise.resolve(false); },
+  setAuth: function(a){ try{ localStorage.setItem(GN_AUTH_KEY, JSON.stringify(a)); }catch(e){} },
+  setMatch: function(mid, m){ gnMid = mid; gnMatch = m; gnMatchList[mid] = m; gnSeenMoves = m.moves || 0; gnSeenUpdated = m.updatedAt || -1; },
+  state: function(){ return gnMatch ? gnMatch.state : null; },
+  matchId: function(){ return gnMid; },
+  serialize: function(){ return gnSerialize(); },
+  applyState: gnApplyState,
+  pollNow: gnPollTick,
+  publish: gnPublish
+};
+gnBoot();
+</script>
+
 </body>
 </html>
