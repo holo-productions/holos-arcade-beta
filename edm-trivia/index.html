@@ -421,7 +421,7 @@ a{color:var(--ha-cyan)}
 
       <button class="cta" id="startBtn">▶ Start the round</button>
       <p class="sub hidden" id="practiceCtaHint" style="margin-top:8px;margin-bottom:0;text-align:center">Practice is untimed — answers and explanations are the whole point.</p>
-      <button class="howToBtn" id="howToBtn" type="button">How to play</button>
+      <button class="howToBtn" id="howBtn" type="button">How to play</button>
       <button class="howToBtn" id="rulesBtn" type="button">📜 Rules</button>
       <button class="fbBtn" id="feedbackBtn" type="button">💬 Feedback</button>
       <p class="sub" style="margin-top:10px;margin-bottom:0">Scoring (scored modes only): base points per correct answer (×1.5 on Hard) + time bonus + streak bonus (🔥 +10 per streak step). Practice Rounds score nothing. Scores and badges live for this session only.</p>
@@ -638,6 +638,12 @@ var QUESTIONS=[
 ];
 
 var state={mode:"quick",cat:"All",diff:"normal",pool:[],idx:0,score:0,streak:0,bestStreakRun:0,correct:0,timer:null,timeLeft:15,timeTotal:15,answered:false,life:{f:false,s:false,t:false},session:{best:0,games:0,bestStreak:0,badges:{}}};
+/* POPUP-STANDARD-BATCH4-2026-11-29: persisted difficulty key — the hub pop-up
+   writes edm-trivia-difficulty-v1 (raw 'easy'|'normal'|'hard'); the game reads
+   it at boot and writes it back on standalone picks (S5). */
+var DIFF_KEY="edm-trivia-difficulty-v1";
+try { var __savedDiff=localStorage.getItem(DIFF_KEY); if(__savedDiff==="easy"||__savedDiff==="normal"||__savedDiff==="hard") state.diff=__savedDiff; } catch(e){}
+function saveDifficulty(){ try { localStorage.setItem(DIFF_KEY, state.diff); } catch(e){} }
 
 function $(id){return document.getElementById(id)}
 function shuffle(a){for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var t=a[i];a[i]=a[j];a[j]=t}return a}
@@ -662,7 +668,8 @@ var DIFFS={
   hard:{label:"Hard",icon:"🔥",timeDelta:-5,mult:1.5,levels:["medium","hard"],note:"<b>Hard:</b> medium and hard questions, −5 seconds per question, but every point is worth ×1.5."}
 };
 function diffCfg(){return DIFFS[state.diff]||DIFFS.normal}
-bindChips("diffChips","diff",function(v){state.diff=v; $("diffNote").innerHTML=diffCfg().note});
+bindChips("diffChips","diff",function(v){state.diff=v; saveDifficulty(); $("diffNote").innerHTML=diffCfg().note});
+(function(){ var __d=state.diff; var __chips=document.querySelectorAll("#diffChips .chip"); for(var i=0;i<__chips.length;i++) __chips[i].setAttribute("aria-pressed", __chips[i].getAttribute("data-diff")===__d ? "true":"false"); $("diffNote").innerHTML=diffCfg().note; })(); /* boot sync: reflect the persisted difficulty in the setup chips */
 
 function buildPool(){
   var need=state.mode==="deep"?20:10; // practice = 10 questions, same pool rules as Quick Fire
@@ -829,9 +836,9 @@ function closeTutorial(){
   $("tutorialOverlay").classList.add("hidden");
   document.body.style.overflow="";
   try{ localStorage.setItem(TUTORIAL_KEY,"1"); }catch(e){}
-  var b=$("howToBtn"); if(b) b.focus();
+  var b=$("howBtn"); if(b) b.focus();
 }
-$("howToBtn").onclick=openTutorial;
+$("howBtn").onclick=openTutorial;
 $("tutorialDoneBtn").onclick=closeTutorial;
 $("tutorialCloseX").onclick=closeTutorial;
 $("tutorialOverlay").addEventListener("click",function(e){ if(e.target===this) closeTutorial(); });
@@ -912,9 +919,10 @@ $("fbSaveBtn").onclick=function(){
 document.addEventListener("keydown",function(e){ if(e.key==="Escape" && !$("feedbackOverlay").classList.contains("hidden")) closeFeedback(); });
 /* HUBSTART-2026-11-27: hub opened with ?hubstart=1 — skip the setup view
    (Quick Fire, All categories, Normal difficulty — the defaults) and start the
-   round. startGame() hides setupView and shows gameView. No flag = setup as before. */
-var __hubStart = false; try { __hubStart = new URLSearchParams(location.search).get('hubstart') === '1'; } catch(e) {}
-if(__hubStart){ startGame(); /* COIN-CLEANUP-2026-11-27: hubstart starts directly (no button click), so the INSERT-COIN line's click-listener never fires. The coin script runs during parsing, after this branch, so remove the line at DOMContentLoaded — a setTimeout(0) can fire before the coin script runs (verified in headless Chromium). */ (function(){var f=function(){var p=document.querySelector('.insert-coin');if(p&&p.parentNode)p.parentNode.removeChild(p);};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',f);else f();})(); }
+   round. startGame() hides setupView and shows gameView. No flag = setup as before.
+   POPUP-STANDARD-BATCH3-2026-11-29 (D5): also accepts ?solo=1 as skip-menu. (S6): when the hub opened a practice round (?practice=1), tap the Practice chip first — isPractice() reads the chip state, not the URL, so without this the parse-time startGame() would open a scored round. */
+var __hubStart = false; try { var __q = new URLSearchParams(location.search); __hubStart = __q.get('hubstart') === '1' || __q.get('solo') === '1'; } catch(e) {}
+if(__hubStart){ if(window.__holoPractice){ try{ var __pc=document.querySelector('[data-mode="practice"]'); if(__pc) __pc.click(); }catch(e){} } startGame(); /* COIN-CLEANUP-2026-11-27: hubstart starts directly (no button click), so the INSERT-COIN line's click-listener never fires. The coin script runs during parsing, after this branch, so remove the line at DOMContentLoaded — a setTimeout(0) can fire before the coin script runs (verified in headless Chromium). */ (function(){var f=function(){var p=document.querySelector('.insert-coin');if(p&&p.parentNode)p.parentNode.removeChild(p);};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',f);else f();})(); }
 </script>
 
 <script>
