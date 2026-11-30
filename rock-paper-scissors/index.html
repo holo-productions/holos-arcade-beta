@@ -820,13 +820,16 @@ if (typeof document !== "undefined" && document.getElementById && document.getEl
     });
   }
 
-  function rpsChallenge(uid,name){
+  function rpsChallenge(uid,name,firstUid){
     var me=rpsUid(); if(!me||!uid||uid===me||rpsBusy) return;
     rpsBusy=true;
     rpsMyName().then(function(myN){
       var now=Date.now();
       var wins={}; wins[me]=0; wins[uid]=0;
-      var match={game:GAME,aUid:me,bUid:uid,aName:myN,bName:String(name||"Tester"),xUid:me,oUid:uid,board:[],turn:me,status:"waiting",winner:null,lastMoveAt:0,lastMoveBy:"",lastMoveCell:-1,history:[],moves:0,state:{round:1,first:me,need:3,bestOf:5,wins:wins,picks:{},lastResult:null},createdAt:now,updatedAt:now};
+      /* YOUR-TURN-D7-2026-11-29 (Holo 2026-11-29 19:20 "Accepter first everywhere"): the first picker is the challenged friend on a fresh challenge, or firstUid on a rematch (standing alternation rule) — Pool/Bowling/Cribbage pattern. */
+      var first=(firstUid||uid), second=(first===uid)?me:uid;
+      /* RPS-BOARD-ENTRY-FIX-2026-11-29: the board is 9 empty cells, not [] — R3 .validate requires a `board` child on every non-Pool/Battleship match, and RTDB prunes an empty array on write, so board:[] failed creation with 401 and no RPS duel could ever exist (zero live matches). The cells are never read by the game (picks live in state.picks); the board only satisfies the rules. Same 9-cell shape as the hub's Tic Tac Toe row. */
+      var match={game:GAME,aUid:me,bUid:uid,aName:myN,bName:String(name||"Tester"),xUid:first,oUid:second,board:['','','','','','','','',''],turn:first,status:"waiting",winner:null,lastMoveAt:0,lastMoveBy:"",lastMoveCell:-1,history:[],moves:0,state:{round:1,first:first,need:3,bestOf:5,wins:wins,picks:{},lastResult:null},createdAt:now,updatedAt:now};
       return rpsApi("POST","/turnMatches",match).then(function(r){
         rpsBusy=false;
         if(!r||!r.name){ rpsRulesPending(); rpsRenderPanel(); return null; }
@@ -837,7 +840,7 @@ if (typeof document !== "undefined" && document.getElementById && document.getEl
         rpsMid=mid; rpsMatch=match; rpsSeenMoves=0; rpsSeenUpdated=now;
         try{localStorage.setItem(LS_MATCH,mid);}catch(e){}
         rpsMatchList[mid]=match;
-        rpsSetStatus("Challenge sent to <strong>"+rpsEsc(name||"your friend")+"</strong>! You pick first when they accept.");
+        rpsSetStatus("Challenge sent to <strong>"+rpsEsc(name||"your friend")+"</strong>! "+(first===me?"You pick first when they accept.":"They pick first when they accept."));
         rpsRenderPanel(); rpsApplyMatch(match); rpsStartPoll();
         return mid;
       });
@@ -849,16 +852,14 @@ if (typeof document !== "undefined" && document.getElementById && document.getEl
     function go(){
       var m=rpsMatchList[mid];
       if(!m||m.status!=="waiting"||m.bUid!==me) return Promise.resolve(false);
-      return rpsApi("PATCH","/turnMatches/"+encodeURIComponent(mid),{status:"playing",updatedAt:Date.now()}).then(function(r){
+      return rpsApi("PATCH","/turnMatches/"+encodeURIComponent(mid),{status:"playing",turn:m.xUid,updatedAt:Date.now()}).then(function(r){
         if(r===null){ rpsRulesPending(); return false; }
-        m.status="playing"; m.updatedAt=Date.now();
+        m.status="playing"; m.turn=m.xUid; m.updatedAt=Date.now();
         rpsMid=mid; rpsMatch=m; rpsSeenMoves=m.moves||0; rpsSeenUpdated=m.updatedAt;
         try{localStorage.setItem(LS_MATCH,mid);}catch(e){}
         rpsApplyMatch(m); rpsStartPoll();
-        rpsMyName().then(function(myN){
-          rpsNotice(m.aUid,{type:"turn",title:"Your turn in Rock Paper Scissors",body:"Your turn in Rock Paper Scissors vs "+myN+" — "+myN+" accepted.",link:"game:rock-paper-scissors?match="+mid,fromName:myN,fromUid:me});
-        });
-        rpsSetStatus("Match on! <strong>"+rpsEsc(rpsOtherName(m,me))+"</strong> picks first — watch for your turn.");
+        /* D7: the accept "Your turn" notice to the challenger is gone — the accepter moves first now, so telling the challenger it is their turn would be a false positive (hub accept sends no notice either, 19:25 stop; Holo 2026-11-29 19:23 "No more your turn dms"). The top-nav "Your turn" indicator is the signal. */
+        rpsSetStatus(m.turn===me?"Match on! <strong>You</strong> pick first.":"Match on! <strong>"+rpsEsc(rpsOtherName(m,me))+"</strong> picks first — watch for your turn.");
         return true;
       });
     }
@@ -886,7 +887,7 @@ if (typeof document !== "undefined" && document.getElementById && document.getEl
       if(r===null){ rpsRulesPending(); return false; }
       var opp=rpsOtherUid(m,me);
       rpsMyName().then(function(myN){
-        rpsNotice(opp,{type:"turn",title:"Rock Paper Scissors match ended",body:myN+" left your Rock Paper Scissors match.",link:"game:rock-paper-scissors",fromName:myN,fromUid:me});
+        rpsNotice(opp,{type:"turn",title:"Rock Paper Scissors match ended",body:myN+" left your Rock Paper Scissors match.",link:"game:rock-paper-scissors?match="+mid,fromName:myN,fromUid:me});
       });
       rpsStopPoll(); rpsMatch=null; rpsMid=null;
       try{localStorage.removeItem(LS_MATCH);}catch(e){}
@@ -899,9 +900,11 @@ if (typeof document !== "undefined" && document.getElementById && document.getEl
   function rpsRematch(){
     if(!rpsMatch) return;
     var me=rpsUid(); var opp=rpsOtherUid(rpsMatch,me), name=rpsOtherName(rpsMatch,me);
+    /* D7: a rematch alternates who picks first — the finished match's second player (oUid) goes first, same as the hub rematch flow. */
+    var firstUid=rpsMatch.oUid;
     rpsStopPoll(); rpsMatch=null; rpsMid=null;
     try{localStorage.removeItem(LS_MATCH);}catch(e){}
-    rpsChallenge(opp,name);
+    rpsChallenge(opp,name,firstUid);
   }
 
   function rpsOpenMatch(mid){
@@ -1118,6 +1121,22 @@ if (typeof document !== "undefined" && document.getElementById && document.getEl
       startGame();
     }
   })();
+
+  /* Hand-in: the hub posts {type:'holo-rps-match', mid} when it opens a
+     duel (match-view Open, Friends Your-turn, pop-up Continue) — the same
+     pattern as Monster Match / Battleship. Join at once: setMode first so
+     the duel UI renders (rpsOpenMatch does not set the mode itself), then
+     open the match (it re-saves the rps_friend_match key and starts the
+     poll). The localStorage key is the cold-boot path; this message is
+     what joins an already-loaded frame. */
+  window.addEventListener('message', function(e){
+    try {
+      if(e && e.data && e.data.type === 'holo-rps-match' && e.data.mid){
+        setMode('friend');
+        rpsOpenMatch(e.data.mid);
+      }
+    } catch(err){}
+  });
 
   showPhase();
 }
