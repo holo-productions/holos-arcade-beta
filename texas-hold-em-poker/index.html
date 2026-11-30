@@ -279,6 +279,8 @@ button{font-family:inherit;cursor:pointer}
 .diff-btn{border:0;background:transparent;padding:8px 14px;border-radius:999px;font-weight:800;min-height:40px;color:var(--muted);font-size:14px}
 .diff-btn.active{background:var(--card);color:var(--ink);box-shadow:0 2px 8px rgba(0,0,0,.14)}
 .btn.practice-btn{background:#fff7d6;border-color:#e9c93c;color:#5c4300}
+/* Hub pop-up standard, Batch 3 (D10): in hubstart mode the Practice button hides — the pop-up Practice toggle already offered it. Difficulty stays: no persisted key yet (Batch 4), so the in-game buttons are the only picker. */
+.poker-hubstart #practiceBtn{display:none!important}
 .btn.practice-btn.active{background:var(--gold);border-color:var(--gold);color:#231a00;box-shadow:0 0 0 3px rgba(255,190,11,.35)}
 @media (prefers-color-scheme: dark){ .btn.practice-btn{background:#2e2a16;border-color:#6b5d1f;color:#ffe9a8} .btn.practice-btn.active{background:var(--gold);color:#231a00} }
 .hud span.practice-on{background:var(--gold);color:#231a00}
@@ -824,6 +826,12 @@ var DIFFS = {
   hard:   { noise:0.05, callMargin:0.03,  raiseThresh:0.55, bluffMult:1.7, raiseMin:0.6,  raiseMax:1.3 }
 };
 var difficulty = "normal";
+/* POPUP-STANDARD-BATCH4-2026-11-29: persisted difficulty key — the hub pop-up
+   writes texasHoldemPoker_difficulty_v1 (raw 'easy'|'normal'|'hard'); the game
+   reads it at boot and writes it back on standalone picks (S5). */
+var DIFF_KEY = "texasHoldemPoker_difficulty_v1";
+try { var __savedDiff = localStorage.getItem(DIFF_KEY); if (__savedDiff === "easy" || __savedDiff === "normal" || __savedDiff === "hard") difficulty = __savedDiff; } catch(e){}
+function saveDifficulty(){ try { localStorage.setItem(DIFF_KEY, difficulty); } catch(e){} }
 var PERSONA = [
   null,
   { loose:0.04, aggro:0.22, bluff:1.5 },  /* Blaze — aggressive */
@@ -1409,9 +1417,12 @@ document.querySelectorAll("[data-diff]").forEach(function(b){
     document.querySelectorAll("[data-diff]").forEach(function(x){ x.classList.remove("active"); });
     b.classList.add("active");
     difficulty = b.getAttribute("data-diff");
+    saveDifficulty();
     log("AI difficulty set to " + difficulty + " (applies from the next AI decision).", true);
   });
 });
+/* Boot sync: reflect the persisted difficulty in the picker. */
+document.querySelectorAll("[data-diff]").forEach(function(x){ x.classList.toggle("active", x.getAttribute("data-diff") === difficulty); });
 
 /* ================= Tutorial (opt-in only) =================
    No forced first-run walkthrough — most players know Hold'em.
@@ -1499,6 +1510,14 @@ $("feedbackSave").addEventListener("click", function(){
   setTimeout(function(){ closeFeedback(); }, 1600);
 });
 
+/* POPUP-STANDARD-BATCH3-2026-11-29 (D5 + D10): hubstart detection accepts
+   both ?hubstart=1 and ?solo=1. In hubstart mode the in-game controls the
+   hub pop-up already offered hide (see the .poker-hubstart CSS rules);
+   The game has no start menu and boots straight into a hand either way. */
+var isHubstart = (function(){
+  try { var q = new URLSearchParams(window.location.search); return q.get("hubstart") === "1" || q.get("solo") === "1"; } catch(e){ return false; }
+})();
+if (isHubstart) { try { document.documentElement.classList.add("poker-hubstart"); } catch(e){} }
 /* ================= Boot =================
    Deal straight away — the tutorial is there if a player wants it,
    via the How to play button, but it never opens on its own. */
