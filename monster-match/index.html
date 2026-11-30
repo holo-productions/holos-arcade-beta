@@ -1676,11 +1676,12 @@ function mmCreateChallengeNamed(friend, mode, meName){
     state.deck = deckIds.slice();
     state.pairs = []; state.aPairs = 0; state.bPairs = 0; state.aMiss = 0; state.bMiss = 0; state.aTime = 0; state.bTime = 0;
   }
+  /* YOUR-TURN-D7-2026-11-29 (Holo 2026-11-29 19:20 "Accepter first everywhere"): the first player is the challenged friend in every mode — beat-score (they play to beat the score), same-board and take-turns (they play the board / flip first). The file never creates rematches (its rematch is beat-score, auto-sent after a solo win), so no firstUid is needed here; the hub's rematch flow carries firstUid for hub-created rows. */
   var row = {
     game: 'monster-match', aUid: mmAuth.uid, bUid: friend.uid,
     aName: meName, bName: friend.name,
-    xUid: mmAuth.uid, oUid: friend.uid,
-    board: deckIds || [], turn: mmAuth.uid, status: 'waiting', winner: null, moves: 0,
+    xUid: friend.uid, oUid: mmAuth.uid,
+    board: deckIds || [], turn: friend.uid, status: 'waiting', winner: null, moves: 0,
     state: state, createdAt: now, updatedAt: now
   };
   var notice = {
@@ -1708,7 +1709,8 @@ function mmAcceptMatch(mid){
   mmApi('/turnMatches/' + mid, 'GET').then(function(m){
     if(!m || m.status !== 'waiting') return;
     var now = Date.now();
-    var patch = { status: 'playing', turn: m.aUid, updatedAt: now };
+    /* D7 (Gomoku/panel pattern): accept establishes the turn from the stored first player (xUid) — the accepter on a fresh challenge, the alternation pick on a rematch. */
+    var patch = { status: 'playing', turn: m.xUid, updatedAt: now };
     if(m.state && m.state.mode === 'beat-score'){
       /* Beat my score: the challenger already played, so the turn belongs to me (the accepter). */
       patch.turn = mmAuth.uid;
@@ -1769,10 +1771,12 @@ function mmApplyMatch(){
     }
     mmStartDuelGame(m, s.deck, 'Duel vs ' + opp + ': beat ' + (s.aScore||0) + ' to win!');
   } else if(s.mode === 'same-board'){
-    if(m.turn === mmAuth.uid && m.aUid === mmAuth.uid && !s.aScore && !s.aPlayed){
+    /* D7: the entry run belongs to the FIRST player (xUid), not to aUid — the accepter plays the fresh board first on a fresh challenge. The first-played signal is per-identity (aPlayed for aUid, bPlayed for bUid), so old matches (always xUid=aUid) behave exactly as before. */
+    var firstPlayed = (m.xUid === m.aUid) ? !!s.aPlayed : !!s.bPlayed;
+    if(m.turn === mmAuth.uid && m.xUid === mmAuth.uid && !firstPlayed){
       /* My entry run: I play the fresh board first. */
       mmStartDuelGame(m, s.deck, 'Duel vs ' + opp + ': play this board first, then ' + opp + ' plays it too.');
-    } else if(m.turn === mmAuth.uid && m.bUid === mmAuth.uid && s.aPlayed){
+    } else if(m.turn === mmAuth.uid && m.oUid === mmAuth.uid && firstPlayed){
       mmStartDuelGame(m, s.deck, 'Duel vs ' + opp + ': play the same board. Higher score wins!');
     } else {
       mmBanner('Duel vs ' + opp + ': waiting on ' + opp + ' to play their round.');
@@ -1905,52 +1909,60 @@ function mmDuelOnWin(){
       mmShowDuelEnd(w);
     }).catch(function(){ setMessage('Duel score needs one more Arcade update. Try again after the next update.'); });
   } else if(s.mode === 'same-board'){
-    if(meA){
-      /* My entry run: store it, hand the turn to my friend, wait.
+    /* D7: the entry run belongs to the FIRST player (xUid) and the reply run to the SECOND (oUid) — not to aUid/bUid. Scores stay in the a/b slots (aUid's slot vs bUid's slot), so the winner comparison is order-independent. */
+    var firstPlayed = (m.xUid === m.aUid) ? !!s.aPlayed : !!s.bPlayed;
+    var oppUid = (mmAuth.uid === m.aUid) ? m.bUid : m.aUid;
+    if(mmAuth.uid === m.xUid && !firstPlayed){
+      /* My entry run: store it in MY slot, hand the turn to the second player, wait.
          No win overlay for this round — the Duel is not over, the banner says so. */
       mmSuppressWinOverlay = true;
-      var pA = { updatedAt: now, turn: m.bUid };
-      pA['state/aScore'] = score; pA['state/aMoves'] = moves; pA['state/aTime'] = seconds; pA['state/aPlayed'] = true;
-      mmApi('/turnMatches/' + m.mid, 'PATCH', pA).then(function(){
-        mmDuelGame.state.aScore = score; mmDuelGame.state.aMoves = moves; mmDuelGame.state.aTime = seconds; mmDuelGame.state.aPlayed = true;
-        mmDuelGame.turn = m.bUid;
-        mmSendNotice(m.bUid, { kind: 'turn-move', game: 'monster-match', matchId: m.mid,
+      var pE = { updatedAt: now, turn: m.oUid };
+      if(meA){ pE['state/aScore'] = score; pE['state/aMoves'] = moves; pE['state/aTime'] = seconds; pE['state/aPlayed'] = true; }
+      else { pE['state/bScore'] = score; pE['state/bMoves'] = moves; pE['state/bTime'] = seconds; pE['state/bPlayed'] = true; }
+      mmApi('/turnMatches/' + m.mid, 'PATCH', pE).then(function(){
+        if(meA){ mmDuelGame.state.aScore = score; mmDuelGame.state.aMoves = moves; mmDuelGame.state.aTime = seconds; mmDuelGame.state.aPlayed = true; }
+        else { mmDuelGame.state.bScore = score; mmDuelGame.state.bMoves = moves; mmDuelGame.state.bTime = seconds; mmDuelGame.state.bPlayed = true; }
+        mmDuelGame.turn = m.oUid;
+        mmSendNotice(m.oUid, { kind: 'turn-move', game: 'monster-match', matchId: m.mid,
           text: mmMyName() + ' played their Monster Match round. Your turn. Play the same board and beat their score.',
           fromName: mmMyName(), fromUid: mmAuth.uid, ts: now, read: false });
         mmBanner('Duel vs ' + mmOppName() + ': you scored ' + score + '. Waiting on ' + mmOppName() + ' to play the same board.');
         setMessage('Round played. Waiting on ' + mmOppName() + '.');
       }).catch(function(){ setMessage('Duel score needs one more Arcade update. Try again after the next update.'); });
-    } else {
+    } else if(mmAuth.uid === m.oUid && firstPlayed){
       /* My reply run: higher score wins (fewer moves, then faster time). */
-      var aS = s.aScore || 0, bS = score;
+      var myS = score, opS = meA ? (s.bScore || 0) : (s.aScore || 0);
       var win2 = null;
-      if(bS > aS) win2 = mmAuth.uid;
-      else if(aS > bS) win2 = m.aUid;
+      if(myS > opS) win2 = mmAuth.uid;
+      else if(opS > myS) win2 = oppUid;
       else {
-        var aM = s.aMoves || 0, bM = moves;
-        if(bM < aM) win2 = mmAuth.uid;
-        else if(aM < bM) win2 = m.aUid;
+        var myM = moves, opM = meA ? (s.bMoves || 0) : (s.aMoves || 0);
+        if(myM < opM) win2 = mmAuth.uid;
+        else if(opM < myM) win2 = oppUid;
         else {
-          var aT = s.aTime || 0, bT = seconds;
-          if(bT < aT) win2 = mmAuth.uid;
-          else if(aT < bT) win2 = m.aUid;
+          var myT = seconds, opT = meA ? (s.bTime || 0) : (s.aTime || 0);
+          if(myT < opT) win2 = mmAuth.uid;
+          else if(opT < myT) win2 = oppUid;
         }
       }
-      var pB = { updatedAt: now };
-      pB['state/bScore'] = score; pB['state/bMoves'] = moves; pB['state/bTime'] = seconds;
-      if(win2){ pB.status = 'won'; pB.winner = win2; } else { pB.status = 'draw'; pB.winner = null; }
-      mmApi('/turnMatches/' + m.mid, 'PATCH', pB).then(function(){
-        var wName2 = win2 === mmAuth.uid ? mmMyName() : (win2 === m.aUid ? m.aName : null);
-        mmSendNotice(m.aUid, { kind: 'turn-result', game: 'monster-match', matchId: m.mid,
-          text: win2 ? mmResultNotice('same-board', wName2, win2 === mmAuth.uid ? m.aName : mmMyName(), { w: Math.max(aS, bS), l: Math.min(aS, bS) })
+      var pR = { updatedAt: now };
+      if(meA){ pR['state/aScore'] = score; pR['state/aMoves'] = moves; pR['state/aTime'] = seconds; }
+      else { pR['state/bScore'] = score; pR['state/bMoves'] = moves; pR['state/bTime'] = seconds; }
+      if(win2){ pR.status = 'won'; pR.winner = win2; } else { pR.status = 'draw'; pR.winner = null; }
+      mmApi('/turnMatches/' + m.mid, 'PATCH', pR).then(function(){
+        var wName2 = win2 === mmAuth.uid ? mmMyName() : (win2 === m.aUid ? m.aName : m.bName);
+        mmSendNotice(oppUid, { kind: 'turn-result', game: 'monster-match', matchId: m.mid,
+          text: win2 ? mmResultNotice('same-board', wName2, win2 === mmAuth.uid ? mmOppName() : mmMyName(), { w: Math.max(myS, opS), l: Math.min(myS, opS) })
                      : 'Monster Match Duel vs ' + mmOppName() + ' ended in a draw.',
           fromName: mmMyName(), fromUid: mmAuth.uid, ts: now, read: false });
-        mmDuelGame.status = pB.status; mmDuelGame.winner = win2 || null;
-        mmDuelGame.state.bScore = score; mmDuelGame.state.bMoves = moves; mmDuelGame.state.bTime = seconds;
+        mmDuelGame.status = pR.status; mmDuelGame.winner = win2 || null;
+        if(meA){ mmDuelGame.state.aScore = score; mmDuelGame.state.aMoves = moves; mmDuelGame.state.aTime = seconds; }
+        else { mmDuelGame.state.bScore = score; mmDuelGame.state.bMoves = moves; mmDuelGame.state.bTime = seconds; }
         var w2 = win2 === mmAuth.uid ? 'You win the Duel!' : (win2 ? mmOppName() + ' wins the Duel!' : 'Duel drawn!');
         mmShowDuelEnd(w2);
       }).catch(function(){ setMessage('Duel score needs one more Arcade update. Try again after the next update.'); });
     }
+    /* Out-of-turn submit (stale client): neither branch runs — the win is not recorded. The UI only starts a round for the player whose turn it is (mmApplyMatch). */
   }
   /* take-turns never reaches here — win() intercepts it first. */
 }
