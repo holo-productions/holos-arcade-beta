@@ -461,6 +461,7 @@ function loadScores() {
 }
 function saveScores() { try { localStorage.setItem(SCORE_KEY, JSON.stringify(scores)); } catch (e) {} }
 function playerName(p) {
+  if (typeof wcIsFriend === "function" && wcIsFriend()) { return wcNameForPlayer(p); } /* WORD-CHAIN-DUEL: Code Names in a duel */
   if (mode === "cpu") { return p === 1 ? "Player 1" : "Computer"; }
   return p === 1 ? "Player 1" : "Player 2";
 }
@@ -486,8 +487,8 @@ function updateScoreboard() {
   document.getElementById("p1Score").textContent = scores.p1;
   document.getElementById("p2Score").textContent = scores.p2;
   document.getElementById("drawScore").textContent = scores.draws;
-  document.getElementById("p1Name").textContent = mode === "cpu" ? "YOU (P1)" : "PLAYER 1";
-  document.getElementById("p2Name").textContent = mode === "cpu" ? "COMPUTER" : "PLAYER 2";
+  document.getElementById("p1Name").textContent = mode === "cpu" ? "YOU (P1)" : ((typeof wcIsFriend === "function" && wcIsFriend()) ? wcNameForPlayer(1).toUpperCase() : "PLAYER 1"); /* WORD-CHAIN-DUEL: Code Names in a duel */
+  document.getElementById("p2Name").textContent = mode === "cpu" ? "COMPUTER" : ((typeof wcIsFriend === "function" && wcIsFriend()) ? wcNameForPlayer(2).toUpperCase() : "PLAYER 2");
 }
 function renderChain() {
   var box = document.getElementById("chainBox");
@@ -533,6 +534,7 @@ function startTimer() {
   }, 1000);
 }
 function showPass(nextPlayer, after) {
+  if (typeof wcIsFriend === "function" && wcIsFriend()) { pendingNext = null; if (after) after(); return; } /* WORD-CHAIN-DUEL: no pass-the-phone in an online duel */
   pendingNext = after;
   document.getElementById("passText").textContent = "Pass the phone to " + playerName(nextPlayer);
   document.getElementById("passOverlay").classList.remove("hidden");
@@ -543,6 +545,7 @@ function hidePass() {
   if (pendingNext) { var f = pendingNext; pendingNext = null; f(); }
 }
 function beginTurn() {
+  if (typeof wcIsFriend === "function" && wcIsFriend()) { wcBeginTurnDuel(); return; } /* WORD-CHAIN-DUEL: only the mover's client runs the timer / input */
   renderChain();
   var input = document.getElementById("wordInput");
   var btn = document.getElementById("submitBtn");
@@ -569,7 +572,7 @@ function loseRound(loser, reason) {
   stopTimer();
   var winner = loser === 1 ? 2 : 1;
   if (winner === 1) { scores.p1 = scores.p1 + 1; } else { scores.p2 = scores.p2 + 1; }
-  saveScores();
+  if (!(typeof wcIsFriend === "function" && wcIsFriend())) { saveScores(); } /* WORD-CHAIN-DUEL: duel scores live in RTDB, never in the solo save */
   updateScoreboard();
   renderChain();
   document.getElementById("turnLabel").textContent = playerName(winner) + " wins the round";
@@ -578,9 +581,11 @@ function loseRound(loser, reason) {
   document.getElementById("submitBtn").disabled = true;
   document.getElementById("nextRoundBtn").classList.remove("hidden");
   roundStarter = winner;
+  if (typeof wcOnRoundEnd === "function") wcOnRoundEnd(loser, reason); /* WORD-CHAIN-DUEL: a round end posts the duel state */
 }
 function submitWord() {
   if (roundOver) { return; }
+  if (typeof wcIsFriend === "function" && wcIsFriend()) { wcSubmitDuel(); return; } /* WORD-CHAIN-DUEL: duel submits post to the match */
   if (mode === "cpu" && currentPlayer === 2) { return; }
   var raw = document.getElementById("wordInput").value;
   var res = validateWord(raw, chain, usedWords);
@@ -609,6 +614,7 @@ function submitWord() {
   }
 }
 function cpuMove() {
+  if (typeof wcIsFriend === "function" && wcIsFriend()) { return; } /* WORD-CHAIN-DUEL: the CPU never moves in a duel */
   if (roundOver || mode !== "cpu" || currentPlayer !== 2) { return; }
   var need = requiredLetter();
   var candidates = [];
@@ -631,6 +637,7 @@ function cpuMove() {
   beginTurn();
 }
 function restartRound(withPass) {
+  if (typeof wcIsFriend === "function" && wcIsFriend()) { if (typeof wcNextRound === "function") wcNextRound(); return; } /* WORD-CHAIN-DUEL: Next Round in a duel posts the fresh round */
   stopTimer();
   chain = [];
   usedWords = {};
@@ -648,6 +655,7 @@ function restartRound(withPass) {
   }
 }
 function setMode(newMode) {
+  if (typeof wcIsFriend === "function" && wcIsFriend()) { return; } /* WORD-CHAIN-DUEL: mode is locked to 2 Players in a duel */
   mode = newMode;
   document.getElementById("mode2p").className = mode === "2p" ? "blue active" : "dark";
   document.getElementById("modeCpu").className = mode === "cpu" ? "blue active" : "dark";
@@ -667,6 +675,7 @@ document.getElementById("submitBtn").addEventListener("click", submitWord);
 document.getElementById("wordInput").addEventListener("keydown", function(ev) { if (ev.key === "Enter") { submitWord(); } });
 document.getElementById("giveUpBtn").addEventListener("click", function() {
   if (roundOver) { return; }
+  if (typeof wcIsFriend === "function" && wcIsFriend()) { wcGiveUp(); return; } /* WORD-CHAIN-DUEL: give up posts the round loss */
   if (mode === "cpu" && currentPlayer === 2) { return; }
   loseRound(currentPlayer, playerName(currentPlayer) + " gave up.");
 });
@@ -738,5 +747,672 @@ restartRound(true);
   if (ov && b && !ov.classList.contains('hidden')) b.click();
 })();
 </script>
+<script>
+"use strict";
+/* WORD-CHAIN-DUEL-2026-11-29 — turn-based Duel layer (Holo 2026-11-29 11:48).
+   Mirrors the Cribbage cb* layer + the Bowling bw* join: same RTDB shapes
+   (turnMatches + notice), same fail-soft pattern (api -> null on any failure;
+   callers toast, never claim success), same Pool pf* auth (the hub's FLAT
+   record {uid, idToken, refreshToken, email, exp} — NOT the Firebase-SDK
+   {user, token} shape). Solo untouched: none of this runs unless wcFriend is
+   true, which only the match entry points below ever set. Hub part
+   (TURN_GAMES entry, handIntoWordChain, match view) + rules R4 (add
+   'word-chain-duel' to the turnMatches .validate state branch + game list)
+   are separate — until R4 publishes, duel creation / accept / moves are
+   denied by the live rules.
+
+   TURN STRUCTURE (a "move" = each state-changing action):
+   - The match is hub-created with state {phase:'setup', difficulty} (the
+     challenger's pop-up pick, default Normal). FIRST = ACCEPTER (Pool /
+     Bowling / Cribbage pattern): the challenged player moves first — they
+     give the first word. There is no starting word in the file: the first
+     player may play ANY word (3+ letters), and the chain rule starts from
+     its last letter.
+   - Accept is game-side (Battleship pattern): the accepter's client
+     generates the initial state (empty chain, Player 1 = accepter to move)
+     and PATCHes status to 'playing'. No server dealing needed.
+   - A turn = submit a word. Each new word must start with the LAST letter
+     of the previous word, be letters-only, 3+ letters, and not used before
+     in the round. Validation is DETERMINISTIC and rule-based: both clients
+     run the same validateWord() (it never checks WORD_LIST — the list is
+     only the solo CPU's pick pool, and the CPU is a no-op in a duel). The
+     mover validates and posts the full resulting state; the opponent renders
+     the posted state verbatim.
+   - An INVALID word is a move too: it adds a strike (turn stays with the
+     mover) and posts the full state + moves+1 + history line. 3 strikes
+     loses the round. Timeout (30 s, only the mover's client runs the timer)
+     and Give Up lose the round the same way.
+   - A round win posts phase 'roundOver' + the round winner + the running
+     scores. MATCH WIN = first to 3 rounds (WC_MATCH_TARGET): the 3rd round
+     win posts status 'won' + winner. (The base file has no match-length
+     concept — rounds go on forever — so the duel needs a terminal rule;
+     3 is the chosen number, one constant, easy to change.) Either player
+     taps Next Round to start the next round (roundStarter = round winner);
+     the tap posts the fresh round state.
+   - Difficulty is recorded in state.difficulty but has NO gameplay effect
+     in a duel: the file has no difficulty at all (no word list / round
+     count / timer changes by difficulty), so there is nothing for the
+     challenger's pick to change. The 30 s timer is the setup the duel
+     carries: the accepter's timer toggle at accept time is posted as
+     state.timerEnabled and both clients adopt it; the toggle is locked
+     during a duel.
+   - Rematch goes through the hub (Rooms / match view) with firstUid
+     alternation — there is no in-game Rematch button in this file; the
+     analogues (Restart Round, Reset Scores) are hidden in a duel, and Next
+     Round is hidden once the match is won. */
+var WC_GAME = "word-chain-duel";
+var WC_POLL_MS = 4000;
+var WC_LS_MATCH = "wc_duel_match";
+var WC_AUTH_KEY = "holos-firebase-auth";
+var WC_RTDB = "https://holos-arcade-default-rtdb.firebaseio.com";
+var WC_API_KEY = "AIzaSyB14R-XM3k7Nab5kgizi3joOK_pI-uK9Ak";
+var WC_MATCH_TARGET = 3;
+var wcFriend = false;
+var wcMatch = null;
+var wcMid = null;
+var wcContext = null;
+var wcPollTimer = null;
+var wcSeenMoves = -1;
+var wcSeenUpdated = -1;
+var wcBusy = false;
+var wcLiveName = {};
+var wcMatchList = {};
+var wcMyNameCache = null;
+var wcPhase = "play";
+var wcRoundWinner = null;
+var wcRound = 1;
+var wcDifficulty = "Normal";
+
+function wcIsFriend(){ return !!wcFriend; }
+function wcAuth(){ try{ return JSON.parse(localStorage.getItem(WC_AUTH_KEY) || "null"); }catch(e){ return null; } }
+function wcUid(){ var a = wcAuth(); return a ? (a.uid || null) : null; }
+function wcFirstUid(m){ return (m && (m.xUid || m.bUid)) || null; }
+function wcSecondUid(m){ return (m && (m.oUid || m.aUid)) || null; }
+function wcMyPlayer(){ var me = wcUid(); return (me && wcMatch && me === wcFirstUid(wcMatch)) ? 1 : 2; }
+function wcUidForPlayer(p){ return p === 1 ? wcFirstUid(wcMatch) : wcSecondUid(wcMatch); }
+function wcMyName(){
+  if(wcMyNameCache) return wcMyNameCache;
+  if(wcMatch){ var me = wcUid(); if(me === wcMatch.aUid && wcMatch.aName) return wcMatch.aName; if(me === wcMatch.bUid && wcMatch.bName) return wcMatch.bName; }
+  return "A player";
+}
+function wcRefreshMyName(){
+  var me = wcUid(); if(!me) return;
+  wcApi("GET", "/users/" + encodeURIComponent(me)).then(function(u){
+    if(u && (u.username || u.name)){ wcMyNameCache = String(u.username || u.name); }
+  });
+}
+function wcOppUid(m){ var me = wcUid(); return (m && m.aUid === me) ? m.bUid : (m ? m.aUid : null); }
+function wcOppName(m){
+  var opp = wcOppUid(m);
+  if(opp && wcLiveName[opp]) return wcLiveName[opp];
+  if(!m) return "your opponent";
+  var me = wcUid();
+  return (m.aUid === me) ? (m.bName || "your opponent") : (m.aName || "your opponent");
+}
+function wcNameForPlayer(p){
+  if(!wcMatch) return p === 1 ? "Player 1" : "Player 2";
+  var me = wcUid();
+  var uid = wcUidForPlayer(p);
+  if(uid && wcLiveName[uid]) return wcLiveName[uid];
+  if(p === 1) return wcMatch.bName || "Player 1";
+  return wcMatch.aName || "Player 2";
+}
+function wcOppShortName(){ return wcOppName(wcMatch); }
+function wcRefreshLiveName(uid){
+  if(!uid) return;
+  wcApi("GET", "/users/" + encodeURIComponent(uid)).then(function(u){
+    if(u && (u.username || u.name)){ wcLiveName[uid] = String(u.username || u.name); wcRenderDuelChrome(); updateScoreboard(); }
+  });
+}
+function wcIsMyTurn(){ return !!(wcFriend && wcMatch && wcMatch.status === "playing" && wcMatch.turn === wcUid()); }
+
+/* ---- auth + API (Pool pfAuth / pfFreshToken / pfApi — the FLAT record) ---- */
+function wcFreshToken(){
+  var a = wcAuth(); if(!a) return Promise.resolve(null);
+  if(a.exp && a.exp > Date.now() + 60000) return Promise.resolve(a.idToken);
+  if(!a.refreshToken) return Promise.resolve(null);
+  return fetch("https://securetoken.googleapis.com/v1/token?key=" + WC_API_KEY, {method:"POST", headers:{"Content-Type":"application/x-www-form-urlencoded"}, body:"grant_type=refresh_token&refresh_token=" + encodeURIComponent(a.refreshToken)})
+    .then(function(r){ return r.json(); })
+    .then(function(j){ if(j && j.id_token){ a.idToken = j.id_token; a.refreshToken = j.refresh_token || a.refreshToken; a.exp = Date.now() + ((parseInt(j.expires_in, 10) || 3600) * 1000); try{ localStorage.setItem(WC_AUTH_KEY, JSON.stringify(a)); }catch(e){} return a.idToken; } return null; })
+    .catch(function(){ return null; });
+}
+function wcApi(method, path, body){
+  return wcFreshToken().then(function(tok){
+    if(!tok) return null;
+    var opts = {method: method, headers: {"Content-Type":"application/json"}};
+    if(body !== undefined) opts.body = JSON.stringify(body);
+    return fetch(WC_RTDB + path + ".json?auth=" + encodeURIComponent(tok), opts)
+      .then(function(r){ return r.ok ? r.json().catch(function(){ return true; }) : null; })
+      .catch(function(){ return null; });
+  }).catch(function(){ return null; });
+}
+function wcNeedUpdate(){ setMsg("⚠️ That didn’t save — one more Arcade update is needed before this Duel will sync.", "err"); }
+function wcEsc(s){ return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+
+/* ---- serialize / apply ---- */
+function wcSerialize(){
+  return {
+    phase: wcPhase,
+    difficulty: wcDifficulty,
+    chain: (chain || []).slice(),
+    currentPlayer: currentPlayer,
+    strikes: {1: strikes[1] || 0, 2: strikes[2] || 0},
+    scores: {p1: scores.p1 || 0, p2: scores.p2 || 0, draws: scores.draws || 0},
+    round: wcRound || 1,
+    roundStarter: roundStarter || 1,
+    roundOver: !!roundOver,
+    winner: wcRoundWinner,
+    lastWord: chain.length ? chain[chain.length - 1] : null,
+    lastMsg: (document.getElementById("msgBox") || {}).textContent || "",
+    timerEnabled: !!timerEnabled
+  };
+}
+function wcApplyState(st){
+  if(!st || typeof st !== "object") return;
+  wcPhase = st.phase || "play";
+  wcDifficulty = st.difficulty || "Normal";
+  chain = (st.chain || []).slice();
+  usedWords = {};
+  for(var i = 0; i < chain.length; i++){ usedWords[chain[i]] = true; }
+  currentPlayer = st.currentPlayer === 2 ? 2 : 1;
+  strikes = {1: (st.strikes && st.strikes[1]) || 0, 2: (st.strikes && st.strikes[2]) || 0};
+  scores = {p1: (st.scores && st.scores.p1) || 0, p2: (st.scores && st.scores.p2) || 0, draws: (st.scores && st.scores.draws) || 0};
+  wcRound = st.round || 1;
+  roundStarter = st.roundStarter === 2 ? 2 : 1;
+  roundOver = !!st.roundOver;
+  wcRoundWinner = st.winner || null;
+  if(typeof st.timerEnabled === "boolean"){
+    timerEnabled = st.timerEnabled;
+    try{ document.getElementById("timerToggle").checked = timerEnabled; }catch(e){}
+  }
+  if(st.lastMsg) setMsg(st.lastMsg, "ok");
+  /* Kill any solo pass-the-phone overlay the boot left up: in a duel the
+     other player is on their own device, never handed this phone. */
+  try{ pendingNext = null; document.getElementById("passOverlay").classList.add("hidden"); }catch(e){}
+  if(roundOver && wcRoundWinner){
+    try{ document.getElementById("nextRoundBtn").classList.remove("hidden"); }catch(e){}
+    try{ document.getElementById("turnLabel").textContent = playerName(wcRoundWinner) + " wins round " + wcRound; }catch(e){}
+  } else {
+    try{ document.getElementById("nextRoundBtn").classList.add("hidden"); }catch(e){}
+  }
+  mode = "2p";
+  renderChain();
+  updateScoreboard();
+  updateTimerLabel();
+  wcBeginTurnDuel();
+}
+function wcNormalizeState(m){
+  if(!m.state || typeof m.state !== "object") m.state = {};
+  if(!m.state.phase) m.state.phase = "setup";
+  if(!m.state.difficulty) m.state.difficulty = "Normal";
+}
+
+/* ---- publish ---- */
+function wcBasePatch(){
+  var me = wcUid(), now = Date.now();
+  return {
+    state: wcSerialize(),
+    turn: roundOver ? wcUidForPlayer(roundStarter) : wcUidForPlayer(currentPlayer),
+    status: "playing", winner: (wcMatch ? (wcMatch.winner || null) : null),
+    lastMoveAt: now, lastMoveBy: me, lastMoveCell: -1,
+    history: ((wcMatch.history || []).slice(-19)), moves: (wcMatch.moves || 0) + 1, updatedAt: now
+  };
+}
+function wcApplyPatchLocally(patch){
+  wcMatch.state = patch.state; wcMatch.turn = patch.turn; wcMatch.status = patch.status;
+  wcMatch.winner = patch.winner; wcMatch.lastMoveAt = patch.lastMoveAt; wcMatch.lastMoveBy = patch.lastMoveBy;
+  wcMatch.lastMoveCell = patch.lastMoveCell; wcMatch.history = patch.history; wcMatch.moves = patch.moves;
+  wcMatch.updatedAt = patch.updatedAt;
+  wcSeenMoves = patch.moves; wcSeenUpdated = patch.updatedAt;
+  wcMatchList[wcMid] = wcMatch;
+}
+function wcPublish(patch, verb){
+  if(!wcMatch || !wcMid || wcBusy) return Promise.resolve(false);
+  if(verb) patch.history.push(verb);
+  wcBusy = true;
+  function attempt(n){
+    return wcApi("PATCH", "/turnMatches/" + encodeURIComponent(wcMid), patch).then(function(out){
+      if(out){ wcBusy = false; wcApplyPatchLocally(patch); return true; }
+      if(n > 1) return attempt(n - 1);
+      wcBusy = false; wcNeedUpdate(); return false;
+    }).catch(function(){ if(n > 1) return attempt(n - 1); wcBusy = false; wcNeedUpdate(); return false; });
+  }
+  return attempt(3);
+}
+function wcAfterLocalMove(verb){
+  if(!wcFriend || !wcMatch || !wcMid) return;
+  if(wcMatch.status !== "playing") return;
+  if(roundOver) return; // a round end posts via wcOnRoundEnd instead
+  var patch = wcBasePatch();
+  wcPublish(patch, verb || "played");
+}
+function wcOnRoundEnd(loser, reason){
+  if(!wcFriend || !wcMatch || !wcMid) return;
+  if(wcMatch.status !== "playing") return; /* a stray local timer in a waiting match must never post */
+  var winner = loser === 1 ? 2 : 1;
+  wcRoundWinner = winner;
+  var wScore = winner === 1 ? scores.p1 : scores.p2;
+  var patch = wcBasePatch();
+  if(wScore >= WC_MATCH_TARGET){
+    wcPhase = "over";
+    patch.state = wcSerialize();
+    patch.status = "won";
+    patch.winner = wcUidForPlayer(winner);
+    patch.turn = wcUidForPlayer(winner);
+    try{ document.getElementById("nextRoundBtn").classList.add("hidden"); }catch(e){}
+    wcPublish(patch, playerName(winner) + " wins round " + wcRound + " — " + scores.p1 + "–" + scores.p2 + " — and the duel!");
+    wcShowDuelEnd();
+  } else {
+    wcPhase = "roundOver";
+    patch.state = wcSerialize();
+    wcPublish(patch, playerName(winner) + " wins round " + wcRound + " (" + scores.p1 + "–" + scores.p2 + ")");
+  }
+  wcRenderDuelChrome();
+}
+
+/* ---- duel turn flow (called from the guarded solo hooks) ---- */
+function wcBeginTurnDuel(){
+  renderChain();
+  var input = document.getElementById("wordInput");
+  var btn = document.getElementById("submitBtn");
+  if(!wcMatch || wcMatch.status !== "playing" || roundOver){
+    input.disabled = true; btn.disabled = true; stopTimer();
+    if(roundOver && wcMatch && wcMatch.status === "playing"){
+      document.getElementById("turnLabel").textContent = "Round over";
+    }
+    return;
+  }
+  if(currentPlayer === wcMyPlayer()){
+    input.disabled = false; btn.disabled = false;
+    input.value = "";
+    try{ input.focus(); }catch(e){}
+    document.getElementById("turnLabel").textContent = "Your turn — " + playerName(currentPlayer);
+    startTimer();
+  } else {
+    input.disabled = true; btn.disabled = true; stopTimer();
+    document.getElementById("turnLabel").textContent = playerName(currentPlayer) + " to play";
+    var tl = document.getElementById("timerLabel");
+    tl.textContent = "Waiting for " + playerName(currentPlayer) + "…";
+    tl.className = "timer";
+  }
+  updateScoreboard();
+  wcRenderDuelChrome();
+}
+function wcSubmitDuel(){
+  if(roundOver) return;
+  if(currentPlayer !== wcMyPlayer()) return;
+  var raw = document.getElementById("wordInput").value;
+  var res = validateWord(raw, chain, usedWords);
+  if(!res.ok){
+    strikes[currentPlayer] = strikes[currentPlayer] + 1;
+    renderChain();
+    if(strikes[currentPlayer] >= 3){
+      loseRound(currentPlayer, playerName(currentPlayer) + " got 3 strikes. " + res.reason);
+      /* loseRound -> wcOnRoundEnd posts the round (and the match at 3). */
+    } else {
+      setMsg(res.reason + " Strike " + strikes[currentPlayer] + " of 3 for " + playerName(currentPlayer) + ". Try again.", "err");
+      document.getElementById("wordInput").value = "";
+      try{ document.getElementById("wordInput").focus(); }catch(e){}
+      wcAfterLocalMove("strike " + strikes[currentPlayer] + " of 3 (" + res.reason + ")");
+    }
+    return;
+  }
+  stopTimer();
+  applyValidWord(res.word);
+  setMsg(playerName(currentPlayer) + " played " + res.word + ".", "ok");
+  currentPlayer = currentPlayer === 1 ? 2 : 1;
+  renderChain();
+  wcAfterLocalMove("played " + res.word);
+  wcBeginTurnDuel();
+}
+function wcGiveUp(){
+  if(roundOver) return;
+  if(currentPlayer !== wcMyPlayer()) return;
+  loseRound(currentPlayer, playerName(currentPlayer) + " gave up.");
+  /* loseRound -> wcOnRoundEnd posts. */
+}
+function wcNextRound(){
+  if(!wcFriend || !wcMatch || !wcMid) return;
+  if(!roundOver) return;
+  if(wcMatch.status !== "playing") return;
+  stopTimer();
+  chain = [];
+  usedWords = {};
+  strikes = {1: 0, 2: 0};
+  wcRound = (wcRound || 1) + 1;
+  roundOver = false;
+  wcRoundWinner = null;
+  wcPhase = "play";
+  currentPlayer = roundStarter;
+  document.getElementById("nextRoundBtn").classList.add("hidden");
+  setMsg("", "");
+  renderChain();
+  updateTimerLabel();
+  var patch = wcBasePatch();
+  wcPublish(patch, "started round " + wcRound);
+  wcBeginTurnDuel();
+  wcRenderDuelChrome();
+}
+
+/* ---- accept ---- */
+function wcAccept(){
+  var me = wcUid();
+  if(!me || !wcMatch || wcMatch.status !== "waiting" || wcMatch.bUid !== me) return Promise.resolve(false);
+  if(wcBusy) return Promise.resolve(false);
+  /* Player 1 is xUid (wcFirstUid): I give the first word only when the row's
+     xUid is me — in a rematch it may be the challenger (firstUid alternation). */
+  var firstUid = (wcMatch.xUid || me);
+  var firstIsMe = (firstUid === me);
+  mode = "2p";
+  chain = []; usedWords = {}; currentPlayer = 1;
+  strikes = {1: 0, 2: 0}; scores = {p1: 0, p2: 0, draws: 0};
+  wcRound = 1; roundStarter = 1; roundOver = false; wcRoundWinner = null; wcPhase = "play";
+  try{ timerEnabled = document.getElementById("timerToggle").checked; }catch(e){ timerEnabled = true; }
+  wcDifficulty = (wcMatch.state && wcMatch.state.difficulty) || "Normal";
+  document.getElementById("nextRoundBtn").classList.add("hidden");
+  setMsg("", "");
+  try{ pendingNext = null; document.getElementById("passOverlay").classList.add("hidden"); }catch(e){}
+  var now = Date.now();
+  var patch = { state: wcSerialize(), status: "playing", turn: firstUid, winner: null, updatedAt: now,
+    lastMoveAt: now, lastMoveBy: me, lastMoveCell: -1,
+    history: ((wcMatch.history || []).slice(-19)).concat([firstIsMe ? "accepted — first word is yours" : "accepted — first word is " + wcOppName(wcMatch) + "'s"]),
+    moves: (wcMatch.moves || 0) + 1 };
+  wcBusy = true;
+  return wcApi("PATCH", "/turnMatches/" + encodeURIComponent(wcMid), patch).then(function(out){
+    wcBusy = false;
+    if(!out){ wcNeedUpdate(); return false; }
+    wcApplyPatchLocally(patch);
+    wcStartPoll();
+    renderChain(); updateScoreboard(); updateTimerLabel();
+    wcBeginTurnDuel();
+    wcRenderDuelChrome();
+    setMsg(firstIsMe ? "You accepted — give the first word!" : "You accepted — " + wcOppName(wcMatch) + " gives the first word!", "ok");
+    return true;
+  }).catch(function(){ wcBusy = false; wcNeedUpdate(); return false; });
+}
+
+/* ---- join / poll / apply ---- */
+function wcJoinMatch(mid){
+  var me = wcUid();
+  if(!me){ setMsg("Sign in to the Arcade to play a duel — duels need your Arcade account.", "err"); return Promise.resolve(false); }
+  return wcApi("GET", "/turnMatches/" + encodeURIComponent(mid)).then(function(m){
+    if(!m || typeof m !== "object" || m.game !== WC_GAME){ setMsg("⚠️ That duel couldn’t be found — it may have ended, or it isn’t yours.", "err"); return false; }
+    if(m.aUid !== me && m.bUid !== me){ setMsg("⚠️ That duel already started — only the two players can open it.", "err"); return false; }
+    wcNormalizeState(m);
+    if((m.status === "playing" || m.status === "waiting") && m.updatedAt && (Date.now() - m.updatedAt) > 7 * 86400000){
+      wcApi("PATCH", "/turnMatches/" + encodeURIComponent(mid), {status: "expired", updatedAt: Date.now()});
+      m.status = "expired";
+    }
+    if(m.status === "expired"){ setMsg("⏳ This duel expired — challenge again any time.", "err"); return false; }
+    if(m.status === "declined"){ setMsg("⚠️ This duel was declined.", "err"); return false; }
+    if(m.status === "left"){ setMsg("⚠️ This duel ended — a player left.", "err"); return false; }
+    wcMatchList[mid] = m; wcMid = mid; wcMatch = m;
+    wcSeenMoves = m.moves || 0; wcSeenUpdated = m.updatedAt || 0;
+    try{ localStorage.setItem(WC_LS_MATCH, mid); }catch(e){}
+    if(m.state && m.state.difficulty) wcDifficulty = m.state.difficulty;
+    wcEnterFriend();
+    wcRefreshMyName();
+    if(m.status === "waiting"){
+      if(m.bUid === me){ return wcAccept(); }
+      mode = "2p";
+      /* The challenger waits: stop the solo boot timer and lock the input,
+         or a 30 s timeout on this client would lose a round that never started. */
+      stopTimer();
+      try{ document.getElementById("wordInput").disabled = true; document.getElementById("submitBtn").disabled = true; }catch(e){}
+      renderChain(); updateScoreboard();
+      setMsg("Waiting for " + wcOppName(m) + " to accept…", "ok");
+      wcRenderDuelChrome();
+      wcStartPoll();
+      return true;
+    }
+    if(m.state && m.state.phase && m.state.phase !== "setup") wcApplyState(m.state);
+    else { mode = "2p"; renderChain(); updateScoreboard(); }
+    if(m.status === "won"){ wcShowDuelEnd(); }
+    else { setMsg(wcIsMyTurn() ? "Your turn — give a word!" : ("Waiting for " + wcOppName(m) + "…"), "ok"); }
+    wcRefreshLiveName(wcOppUid(m));
+    wcStartPoll();
+    renderChain(); wcRenderDuelChrome();
+    return true;
+  });
+}
+function wcStartPoll(){ wcStopPoll(); wcPollTimer = setInterval(wcPollTick, WC_POLL_MS); }
+function wcStopPoll(){ if(wcPollTimer){ clearInterval(wcPollTimer); wcPollTimer = null; } }
+function wcPollTick(){
+  if(!wcMatch || !wcMid) return;
+  if(document.hidden) return;
+  if(wcMatch.status !== "waiting" && wcMatch.status !== "playing") return;
+  wcApi("GET", "/turnMatches/" + encodeURIComponent(wcMid)).then(function(m){
+    if(!m || typeof m !== "object") return;
+    if(m.updatedAt === wcSeenUpdated && (m.moves || 0) === wcSeenMoves) return;
+    var wasStatus = wcMatch.status, wasTurn = wcMatch.turn;
+    wcNormalizeState(m);
+    wcMatch = m; wcSeenMoves = m.moves || 0; wcSeenUpdated = m.updatedAt || 0;
+    if((m.status === "playing" || m.status === "waiting") && m.updatedAt && (Date.now() - m.updatedAt) > 7 * 86400000){
+      wcApi("PATCH", "/turnMatches/" + encodeURIComponent(wcMid), {status: "expired", updatedAt: Date.now()});
+      m.status = "expired";
+    }
+    if(m.status === "won"){ wcApplyMatch(m); wcShowDuelEnd(); return; }
+    if(m.status === "left" || m.status === "declined"){
+      setMsg(wcOppName(m) + " " + (m.status === "left" ? "left the duel." : "declined the duel."), "err");
+      wcStopPoll(); wcRestoreSolo(); return;
+    }
+    if(m.status === "expired"){ setMsg("⏳ This duel expired — challenge again any time.", "err"); wcStopPoll(); wcRestoreSolo(); return; }
+    if(m.status === "playing" && wasStatus === "waiting"){
+      setMsg(wcOppName(m) + " accepted! " + (m.turn === wcUid() ? "Your turn — give the first word!" : "They go first — watch for their word."), "ok");
+    }
+    if(m.status === "playing" && m.turn === wcUid() && wasTurn !== wcUid()) setMsg("Your turn — give a word!", "ok");
+    wcApplyMatch(m);
+  });
+}
+function wcApplyMatch(m){
+  if(!wcMatch) return;
+  if(m.state && m.state.phase && m.state.phase !== "setup") wcApplyState(m.state);
+  renderChain(); wcRenderDuelChrome();
+}
+function wcShowDuelEnd(){
+  try{
+    var meWon = wcMatch && wcMatch.winner === wcUid();
+    renderChain();
+    /* NOTE: renderChain() resets the turn label to "Round over", so the
+       win line must be set AFTER it, not before. */
+    document.getElementById("turnLabel").textContent = meWon ? "🏆 You win the duel!" : "👤 " + wcOppName(wcMatch) + " wins the duel";
+    setMsg((meWon ? "You win the duel " : wcOppName(wcMatch) + " wins the duel ") + scores.p1 + "–" + scores.p2 + " (first to " + WC_MATCH_TARGET + " rounds). Rematch from the Rooms page — the rematch alternates who goes first.", "ok");
+    document.getElementById("wordInput").disabled = true;
+    document.getElementById("submitBtn").disabled = true;
+    document.getElementById("nextRoundBtn").classList.add("hidden");
+    stopTimer();
+    wcRenderDuelChrome();
+  }catch(e){}
+}
+
+/* Notices use the Pool pfNotice path — POST /users/<uid>/notifications with
+   a type-'turn' notice (the hub pops it
+   bottom-right + lists it in Inbox; 'turn' is already in the R3
+   notifications allow-list: hasChildren type/title/body/createdAt, title
+   ≤120, body ≤600). The old /dmInbox/<uid>/msgs path is a TOP-LEVEL
+   /dmInbox node — live R3 has NO top-level /dmInbox rule (the only
+   dmInbox rule is nested under users/$uid/dmInbox/$threadId, with a
+   validate expecting withUid/withName/lastMessageAt/unread), so those
+   writes were DENIED live; the jsdom probes only "proved" them because
+   the mock RTDB does not enforce rules. Mirrors Gomoku gmkNotice. */
+function wcNotice(toUid, notice){
+  if(!toUid || !notice) return Promise.resolve(null);
+  var body = {type: String(notice.type || "turn").slice(0, 40), title: String(notice.title || "").slice(0, 120), body: String(notice.body || "").slice(0, 600), createdAt: Date.now(), read: false};
+  if(notice.link) body.link = String(notice.link).slice(0, 120);
+  if(notice.fromName) body.fromName = String(notice.fromName).slice(0, 60);
+  if(notice.fromUid) body.fromUid = String(notice.fromUid).slice(0, 80);
+  return wcApi("POST", "/users/" + encodeURIComponent(toUid) + "/notifications", body);
+}
+
+/* ---- leave ---- */
+function wcLeave(){
+  if(!wcMatch || !wcMid) return Promise.resolve(false);
+  var me = wcUid();
+  var m = wcMatch, mid = wcMid;
+  if(m.status !== "playing" && m.status !== "waiting"){ wcRestoreSolo(); return Promise.resolve(true); }
+  return wcApi("PATCH", "/turnMatches/" + encodeURIComponent(mid), {status: "left", winner: null, updatedAt: Date.now()}).then(function(r){
+    if(r === null){ setMsg("⚠️ That did not save — the new rules publish is still pending. Try again in a moment.", "err"); return false; }
+    var opp = wcOppUid(m);
+    /* Fire-and-forget: a failed notice must not block the Leave (the PATCH
+       above already landed and the solo restore below runs regardless). */
+    wcNotice(opp, {type: "turn", title: wcMyName() + " left your Word Chain duel", body: wcMyName() + " left your Word Chain duel (word-chain-duel, match " + mid + "). Open it here: game:word-chain-duel?match=" + mid, link: "game:word-chain-duel?match=" + mid, fromName: wcMyName(), fromUid: me});
+    wcRestoreSolo();
+    setMsg("You left the duel.", "ok");
+    return true;
+  });
+}
+
+/* ---- duel chrome ---- */
+function wcEnsureDuelBar(){
+  try{
+    if(document.getElementById("wcDuelBar")) return;
+    var st = document.createElement("style");
+    st.textContent = ".wc-duelbar{background:#241638;border:3px solid #9b5de5;box-shadow:5px 5px 0 #000;padding:10px 12px;margin-bottom:12px;font-size:14px}.wc-duel-line{display:flex;justify-content:space-between;gap:4px 8px;align-items:baseline;flex-wrap:wrap}.wc-duel-line strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.wc-duel-turn{color:#4cc9f0;font-weight:700;white-space:nowrap}.wc-duel-sub{font-size:12px;color:#cdbcf5;margin-top:4px}.wc-duel-actions{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.wc-duel-actions button{flex:1}";
+    document.head.appendChild(st);
+    var bar = document.createElement("div");
+    bar.className = "wc-duelbar"; bar.id = "wcDuelBar"; bar.style.display = "none";
+    bar.innerHTML = '<div class="wc-duel-line"><strong id="wcDuelVs">👥 Duel</strong><span class="wc-duel-turn" id="wcDuelTurn"></span></div><div class="wc-duel-sub" id="wcDuelSub"></div><div class="wc-duel-actions"><button class="dark" id="wcLeaveBtn" type="button">🚪 Leave duel</button></div>';
+    var wrap = document.querySelector(".wrap");
+    if(wrap && wrap.firstChild) wrap.insertBefore(bar, wrap.firstChild);
+    else document.body.appendChild(bar);
+    var lb = document.getElementById("wcLeaveBtn");
+    if(lb) lb.addEventListener("click", function(){ wcLeave(); });
+  }catch(e){}
+}
+function wcEnterFriend(){
+  wcFriend = true;
+  mode = "2p";
+  try{ document.body.classList.add("wc-friend"); }catch(e){}
+  wcEnsureDuelBar();
+  try{ document.getElementById("mode2p").className = "blue active"; document.getElementById("modeCpu").className = "dark"; }catch(e){}
+  wcRenderDuelChrome();
+}
+function wcRenderDuelChrome(){
+  if(!wcFriend) return;
+  try{
+    var me = wcUid(), oppName = wcOppName(wcMatch);
+    var bar = document.getElementById("wcDuelBar");
+    if(bar){
+      bar.style.display = "";
+      var vs = document.getElementById("wcDuelVs");
+      if(vs) vs.textContent = "👥 Duel vs " + oppName;
+      var sub = document.getElementById("wcDuelSub");
+      if(sub) sub.textContent = "First to " + WC_MATCH_TARGET + " rounds wins the duel · Difficulty: " + (wcDifficulty || "Normal") + " (locked)";
+      var turn = document.getElementById("wcDuelTurn");
+      if(turn){
+        if(!wcMatch) turn.textContent = "";
+        else if(wcMatch.status === "waiting") turn.textContent = wcMatch.bUid === me ? "Your first word — accept to start" : "Waiting for " + oppName + " to accept…";
+        else if(wcMatch.status === "playing") turn.textContent = wcMatch.turn === me ? "Your turn" : oppName + "'s turn";
+        else if(wcMatch.status === "won") turn.textContent = (wcMatch.winner === me ? "You win!" : oppName + " wins");
+        else turn.textContent = wcMatch.status;
+      }
+    }
+    /* Duel locks the setup: no mode switch, no timer toggle, no mid-round
+       restart, no score reset. Next Round stays (it starts the next round). */
+    var m2 = document.getElementById("mode2p"); if(m2) m2.style.display = "none";
+    var mc = document.getElementById("modeCpu"); if(mc) mc.style.display = "none";
+    var rb = document.getElementById("restartBtn"); if(rb) rb.style.display = "none";
+    var rs = document.getElementById("resetScoresBtn"); if(rs) rs.style.display = "none";
+    var tt = document.getElementById("timerToggle"); if(tt) tt.disabled = true;
+    var sub2 = document.querySelector(".sub");
+    if(sub2) sub2.textContent = "Online duel — chain words by last letter. First to " + WC_MATCH_TARGET + " rounds wins.";
+    var ps = document.querySelectorAll(".wrap > p.small");
+    for(var i = 0; i < ps.length; i++){
+      if(ps[i].textContent.indexOf("Two players share one phone") !== -1){
+        ps[i].textContent = "Duel scores live in the match, not on this device.";
+      }
+    }
+    updateScoreboard();
+  }catch(e){}
+}
+function wcRestoreSoloChrome(){
+  try{
+    var m2 = document.getElementById("mode2p"); if(m2) m2.style.display = "";
+    var mc = document.getElementById("modeCpu"); if(mc) mc.style.display = "";
+    var rb = document.getElementById("restartBtn"); if(rb) rb.style.display = "";
+    var rs = document.getElementById("resetScoresBtn"); if(rs) rs.style.display = "";
+    var tt = document.getElementById("timerToggle"); if(tt) tt.disabled = false;
+    var sub2 = document.querySelector(".sub");
+    if(sub2) sub2.textContent = "Pass and play word battle. Chain words by last letter.";
+    var ps = document.querySelectorAll(".wrap > p.small");
+    for(var i = 0; i < ps.length; i++){
+      if(ps[i].textContent.indexOf("Duel scores live in the match") !== -1){
+        ps[i].textContent = "Scores save on this device. Two players share one phone and pass it each turn.";
+      }
+    }
+    updateScoreboard();
+  }catch(e){}
+}
+function wcRestoreSolo(){
+  wcStopPoll(); wcMatch = null; wcMid = null; wcContext = null;
+  wcSeenMoves = -1; wcSeenUpdated = -1;
+  wcRoundWinner = null; wcPhase = "play"; wcDifficulty = "Normal";
+  wcFriend = false;
+  try{ localStorage.removeItem(WC_LS_MATCH); }catch(e){}
+  try{ document.body.classList.remove("wc-friend"); }catch(e){}
+  try{ var bar = document.getElementById("wcDuelBar"); if(bar) bar.style.display = "none"; }catch(e){}
+  wcRestoreSoloChrome();
+  roundStarter = 1;
+  restartRound(true);
+}
+
+/* ---- entry points + boot ---- */
+function wcOpenMatch(mid){
+  if(!mid) return Promise.resolve(false);
+  wcContext = {kind: "match"};
+  return wcJoinMatch(mid);
+}
+function wcOpenChallenge(o){
+  wcContext = {kind: "challenge", uid: o.uid, name: o.name || "a friend"};
+  if(o.mid) return wcOpenMatch(o.mid);
+  setMsg("Challenge ready — pick a friend in the Arcade to send it.", "ok");
+  return Promise.resolve(false);
+}
+function wcOpenRematch(d){
+  wcContext = {kind: "rematch", rematchOf: d.rematchOf, firstUid: d.firstUid || null, oppUid: d.oppUid, oppName: d.oppName};
+  if(d.mid) return wcOpenMatch(d.mid);
+  return Promise.resolve(false);
+}
+function wcBoot(){
+  function post(msg){ try{ if(window.parent && window.parent !== window) window.parent.postMessage(msg, "*"); }catch(e){} }
+  post({type: "holo-wc-ready", game: WC_GAME, mid: wcMid || null});
+  window.addEventListener("message", function(ev){
+    var d = ev && ev.data;
+    if(!d || typeof d !== "object") return;
+    if(d.type === "holo-wc-match" && d.mid) wcOpenMatch(d.mid);
+    else if(d.type === "holo-wc-challenge" && d.uid) wcOpenChallenge({uid: d.uid, name: d.name || "a friend", mid: d.mid || null});
+    else if(d.type === "holo-wc-rematch" && d.rematchOf) wcOpenRematch(d);
+  });
+  wcRefreshMyName();
+  var q = new URLSearchParams(location.search || "");
+  var mid = q.get("match");
+  if(!mid){ try{ mid = localStorage.getItem(WC_LS_MATCH); }catch(e){} }
+  if(mid){
+    /* A duel is about to open: drop the solo pass-the-phone overlay now so
+       it never flashes over the duel (and its timer never starts). */
+    try{ pendingNext = null; stopTimer(); document.getElementById("passOverlay").classList.add("hidden"); }catch(e){}
+    wcOpenMatch(mid);
+  }
+}
+window.holoWordChain = {
+  isFriend: wcIsFriend,
+  openMatch: wcOpenMatch,
+  openChallenge: wcOpenChallenge,
+  openRematch: wcOpenRematch,
+  accept: wcAccept,
+  leave: wcLeave,
+  rematch: function(){ setMsg("Rematch from the Rooms page — the rematch alternates who goes first.", "ok"); return Promise.resolve(false); },
+  setAuth: function(a){ try{ localStorage.setItem(WC_AUTH_KEY, JSON.stringify(a)); }catch(e){} },
+  setMatch: function(mid, m){ wcMid = mid; wcMatch = m; wcMatchList[mid] = m; wcSeenMoves = m.moves || 0; wcSeenUpdated = m.updatedAt || -1; },
+  state: function(){ return wcMatch ? wcMatch.state : null; },
+  matchId: function(){ return wcMid; },
+  serialize: function(){ return wcSerialize(); },
+  applyState: wcApplyState,
+  pollNow: wcPollTick,
+  publish: wcPublish
+};
+wcBoot();
+</script>
+
 </body>
 </html>
