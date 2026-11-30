@@ -628,8 +628,8 @@ a{color:var(--ha-cyan)}
 
         <p class="field-label">Difficulty</p>
         <div class="chip-row" role="group" aria-label="Choose a difficulty" id="diff-row">
-          <button class="chip" type="button" data-diff="easy" aria-pressed="true">Easy <small>10 pts</small></button>
-          <button class="chip" type="button" data-diff="normal" aria-pressed="false">Normal <small>20 pts</small></button>
+          <button class="chip" type="button" data-diff="easy" aria-pressed="false">Easy <small>10 pts</small></button>
+          <button class="chip" type="button" data-diff="normal" aria-pressed="true">Normal <small>20 pts</small></button>
           <button class="chip" type="button" data-diff="hard" aria-pressed="false">Hard <small>30 pts</small></button>
           <button class="chip" type="button" data-diff="expert" aria-pressed="false">Expert <small>50 pts</small></button>
         </div>
@@ -982,7 +982,15 @@ a{color:var(--ha-cyan)}
         });
 
         /* ---------- Settings state ---------- */
-        var settings = { mode: "sprint", diff: "easy", cat: "mixed" };
+        var settings = { mode: "sprint", diff: "normal", cat: "mixed" };
+        /* POPUP-STANDARD-BATCH4-2026-11-29: persisted difficulty key — the hub
+           pop-up writes mathQuizDifficulty (raw 'easy'|'normal'|'hard'|'expert',
+           D3 4-level exception kept); the game reads it at boot and writes it
+           back on standalone picks (S5). Default is now Normal (was Easy) so the
+           game agrees with the pop-up's middle default. */
+        var DIFF_KEY = "mathQuizDifficulty";
+        try { var __savedDiff = localStorage.getItem(DIFF_KEY); if (__savedDiff === "easy" || __savedDiff === "normal" || __savedDiff === "hard" || __savedDiff === "expert") settings.diff = __savedDiff; } catch(e){}
+        function saveDifficulty(){ try { localStorage.setItem(DIFF_KEY, settings.diff); } catch(e){} }
         function activeOps() {
           if (settings.cat === "mixed") return ["add", "sub", "mul", "div"];
           return [settings.cat];
@@ -1028,11 +1036,14 @@ a{color:var(--ha-cyan)}
         $("diff-row").addEventListener("click", function (e) {
           var btn = e.target.closest("[data-diff]"); if (!btn) return;
           settings.diff = btn.getAttribute("data-diff");
+          saveDifficulty();
           $("diff-row").querySelectorAll("[data-diff]").forEach(function (b) {
             b.setAttribute("aria-pressed", b === btn ? "true" : "false");
           });
           refreshBests();
         });
+        /* Boot sync: reflect the persisted difficulty in the setup chips. */
+        (function(){ var __d = settings.diff; document.querySelectorAll("#diff-row [data-diff]").forEach(function(b){ b.setAttribute("aria-pressed", b.getAttribute("data-diff") === __d ? "true" : "false"); }); })();
         $("cat-row").addEventListener("click", function (e) {
           var btn = e.target.closest("[data-cat]"); if (!btn) return;
           settings.cat = btn.getAttribute("data-cat");
@@ -1428,11 +1439,11 @@ a{color:var(--ha-cyan)}
 
         /* ---------- Init ---------- */
         refreshBests();
-        /* HUBSTART-2026-11-27: hub opened with ?hubstart=1 — skip the setup screen and start
-           playing at once (defaults: sprint mode, easy difficulty, mixed
+        /* HUBSTART-2026-11-27: hub opened with ?hubstart=1 (or ?solo=1, D5) — skip the setup screen and start
+           playing at once (defaults: sprint mode, normal difficulty, mixed
            categories). Without the flag the setup screen shows exactly
            as before. */
-        var __hubStart = false; try { __hubStart = new URLSearchParams(location.search).get('hubstart') === '1'; } catch (e) {}
+        var __hubStart = false; try { var __hsQ = new URLSearchParams(location.search); __hubStart = __hsQ.get('hubstart') === '1' || __hsQ.get('solo') === '1'; } catch (e) {}
         if (__hubStart) { startGame(); /* COIN-CLEANUP-2026-11-27: hubstart starts directly (no button click), so the INSERT-COIN line's click-listener never fires. The coin script runs during parsing, after this branch, so remove the line at DOMContentLoaded — a setTimeout(0) can fire before the coin script runs (verified in headless Chromium). */ (function(){var f=function(){var p=document.querySelector('.insert-coin');if(p&&p.parentNode)p.parentNode.removeChild(p);};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',f);else f();})(); } else show("setup");
       })();
     </script>
