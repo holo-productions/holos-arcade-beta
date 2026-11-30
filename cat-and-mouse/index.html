@@ -718,12 +718,75 @@ dialog.pop26-shell::backdrop{background:rgba(10,6,32,.72)}
     }
     return true;
   }
+  /* CATMOUSE-TURN-ASSIST-2026-11-30 (tester: Gizmo sticks on paths unless
+     pixel-perfect): corridors are 1 tile wide and the cat's collision box is
+     .64 wide, so turning into a path only worked when the cat was centred
+     within a .36-wide window — and pressing a new direction stops all motion,
+     so an off-centre turn left the cat wedged in the corridor mouth with no
+     way out but to fiddle left/right. When a move is blocked, steer the cat
+     toward the centre of the nearest open corridor mouth instead of doing
+     nothing; while moving along a corridor, gently re-centre the other axis.
+     Look, art, speed and rules unchanged; the cat still cannot pass walls. */
+  function corridorTarget(dirX, dirY){
+    var cx = Math.floor(G.cat.x), cy = Math.floor(G.cat.y), best = null, bestD = 1e9;
+    if(dirY !== 0){
+      for(var c = cx - 1; c <= cx + 1; c++){
+        if(isWall(c, cy + dirY)) continue;
+        var dd = Math.abs((c + .5) - G.cat.x);
+        if(dd < bestD){ bestD = dd; best = { axis:"x", at:c + .5 }; }
+      }
+    } else {
+      for(var r = cy - 1; r <= cy + 1; r++){
+        if(isWall(cx + dirX, r)) continue;
+        var dd = Math.abs((r + .5) - G.cat.y);
+        if(dd < bestD){ bestD = dd; best = { axis:"y", at:r + .5 }; }
+      }
+    }
+    /* .65 = the cat's box already overlaps the corridor mouth (centre up to
+       .65 from the corridor centre), so Gizmo is touching the path he's
+       trying to turn into — help him in. Further away than that, there is
+       no path where he is, and he correctly waits for a new direction. */
+    return (best && bestD <= .65) ? best : null;
+  }
+  function assistBlockedMove(isVertical, step){
+    var t = isVertical ? corridorTarget(0, G.cat.dir.y) : corridorTarget(G.cat.dir.x, 0);
+    if(!t) return;
+    var cur = isVertical ? G.cat.x : G.cat.y;
+    var m = Math.min(Math.abs(step) * 1.5, Math.abs(t.at - cur));
+    if(m <= 0) return;
+    var nx = isVertical ? G.cat.x + Math.sign(t.at - cur) * m : G.cat.x;
+    var ny = isVertical ? G.cat.y : G.cat.y + Math.sign(t.at - cur) * m;
+    if(canStand(nx, ny, .32)){ G.cat.x = nx; G.cat.y = ny; }
+  }
+  function centreInCorridor(isVertical, dt){
+    if(isVertical){
+      var cx0 = Math.floor(G.cat.x), cy = Math.floor(G.cat.y);
+      if(isWall(cx0 - 1, cy) && isWall(cx0 + 1, cy)){
+        var dx = (cx0 + .5) - G.cat.x, pull = Math.min(Math.abs(dx), 2.5 * dt);
+        if(Math.abs(dx) < .2 && pull > 0 && canStand(G.cat.x + Math.sign(dx) * pull, G.cat.y, .32)) G.cat.x += Math.sign(dx) * pull;
+      }
+    } else {
+      var cy0 = Math.floor(G.cat.y), cx = Math.floor(G.cat.x);
+      if(isWall(cx, cy0 - 1) && isWall(cx, cy0 + 1)){
+        var dy = (cy0 + .5) - G.cat.y, pull = Math.min(Math.abs(dy), 2.5 * dt);
+        if(Math.abs(dy) < .2 && pull > 0 && canStand(G.cat.x, G.cat.y + Math.sign(dy) * pull, .32)) G.cat.y += Math.sign(dy) * pull;
+      }
+    }
+  }
   function moveCat(dt){
     var d = DIFF[settings.difficulty];
     var sp = d.catSpeed * (G.cat.boost > 0 ? 1.45 : 1);
     var vx = G.cat.dir.x * sp * dt, vy = G.cat.dir.y * sp * dt;
-    if(vx !== 0 && canStand(G.cat.x + vx, G.cat.y, .32)) G.cat.x += vx;
-    if(vy !== 0 && canStand(G.cat.x, G.cat.y + vy, .32)) G.cat.y += vy;
+    if(vx !== 0){
+      if(canStand(G.cat.x + vx, G.cat.y, .32)) G.cat.x += vx;
+      else { assistBlockedMove(false, vx); if(canStand(G.cat.x + vx, G.cat.y, .32)) G.cat.x += vx; }
+      centreInCorridor(false, dt);
+    }
+    if(vy !== 0){
+      if(canStand(G.cat.x, G.cat.y + vy, .32)) G.cat.y += vy;
+      else { assistBlockedMove(true, vy); if(canStand(G.cat.x, G.cat.y + vy, .32)) G.cat.y += vy; }
+      centreInCorridor(true, dt);
+    }
     if(G.cat.dir.x !== 0) G.cat.face = G.cat.dir.x;
     if(vx !== 0 || vy !== 0) G.cat.walk += dt * 10;
     if(G.cat.boost > 0){
