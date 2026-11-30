@@ -325,6 +325,9 @@
   .practice-banner .pb-tag{font-family:"JetBrains Mono",monospace;font-size:.65rem;font-weight:800;letter-spacing:.12em;text-transform:uppercase;background:#365314;color:#ecfcc5;padding:4px 8px;border-radius:999px;white-space:nowrap}
   @media (prefers-color-scheme: dark){ .practice-banner .pb-tag{background:#a3e635;color:#1a2e05} }
   .mode-group{display:flex;flex-direction:column;gap:7px}
+  /* Hub pop-up standard, Batch 3 (D10): in hubstart mode the Round-type picker + Practice button hide — the pop-up Practice toggle already offered Practice. Difficulty + track picker stay: no persisted key yet (Batch 4), and the track is the game (choose-after-START, D4). */
+  .rhythm-hubstart .mode-group{display:none!important}
+  .rhythm-hubstart #practiceBtn{display:none!important}
   .mode-desc{margin:0;color:var(--ink2);font-weight:600;font-size:.85rem;line-height:1.45;max-width:36ch}
   .mode-desc strong{color:var(--ink)}
 
@@ -578,7 +581,7 @@ a{color:var(--ha-cyan)}
     </div>
     <button class="btn btn-ghost" type="button" id="dailyBtn">🎃 Today's challenge</button>
     <button class="btn btn-ghost" type="button" id="muteBtn" aria-pressed="false">🔊 Beat sound on</button>
-    <button class="btn btn-ghost" type="button" id="howToBtn" aria-haspopup="dialog">How to play</button>
+    <button class="btn btn-ghost" type="button" id="howBtn" aria-haspopup="dialog">How to play</button>
     <button class="btn btn-ghost" type="button" id="rulesBtn" aria-haspopup="dialog">📜 Rules</button>
     <button class="btn btn-ghost" type="button" id="feedbackBtn" aria-haspopup="dialog">💬 Feedback</button>
   </div>
@@ -859,6 +862,13 @@ a{color:var(--ha-cyan)}
     notes:[], startAt:0, pauseOffset:0, raf:0, schedTimer:0, nextStep:0, nextStepTime:0,
     muted:false, bests:{}, fallback:{graveyard:true,pumpkin:true,witch:true,zombie:true,fullmoon:true,haunted:true}
   };
+  /* POPUP-STANDARD-BATCH4-2026-11-29: persisted difficulty key — the hub
+     pop-up writes holo-ween-rhythm-difficulty-v1 (raw 'easy'|'normal'|'hard');
+     the game reads it at boot (renderDiff() at Init syncs the seg, desc and
+     HUD) and writes it back on standalone picks (S5). */
+  var DIFF_KEY = "holo-ween-rhythm-difficulty-v1";
+  try { var __savedDiff = localStorage.getItem(DIFF_KEY); if (__savedDiff === "easy" || __savedDiff === "normal" || __savedDiff === "hard") state.diff = __savedDiff; } catch(e){}
+  function saveDifficulty(){ try { localStorage.setItem(DIFF_KEY, state.diff); } catch(e){} }
   var PRACTICE_BARS = 8;
   function activeBars(){ var tr=TRACKS[state.trackIdx]; return state.practice ? Math.min(PRACTICE_BARS, tr.bars) : tr.bars; }
 
@@ -952,6 +962,7 @@ a{color:var(--ha-cyan)}
     var btn = e.target.closest("button[data-diff]"); if(!btn || btn.disabled) return;
     if(state.mode!=="idle" && state.mode!=="done") return;
     state.diff = btn.getAttribute("data-diff");
+    saveDifficulty();
     renderDiff();
     selectTrack(state.trackIdx);
   });
@@ -1464,7 +1475,7 @@ a{color:var(--ha-cyan)}
     markTutorialSeen();
     if(tutorialLastFocus && tutorialLastFocus.focus) tutorialLastFocus.focus();
   }
-  $("howToBtn").addEventListener("click", openTutorial);
+  $("howBtn").addEventListener("click", openTutorial);
   $("tutorialClose").addEventListener("click", closeTutorial);
   $("tutorialDone").addEventListener("click", closeTutorial);
   tutorialOverlay.querySelector("[data-close-tutorial]").addEventListener("click", closeTutorial);
@@ -1575,11 +1586,13 @@ a{color:var(--ha-cyan)}
 /* HUBSTART-2026-11-27 (Holo: ONLY ONE START): with ?hubstart=1 the hub opens
    this game straight into gameplay by driving the game's own controls, the
    same as tapping through its start menu. Without the flag nothing changes:
-   the menu shows exactly as before. */
+   the menu shows exactly as before.
+   POPUP-STANDARD-BATCH3-2026-11-29 (D5): also accepts ?solo=1 as skip-menu; adds the rhythm-hubstart class (S7: Round-type picker + Practice button hide — the pop-up already offered Practice; Difficulty stays — no persisted key yet). */
 (function(){
   var __hubStart=false;
-  try{ __hubStart=new URLSearchParams(location.search).get('hubstart')==='1'; }catch(e){}
+  try{ var __q=new URLSearchParams(location.search); __hubStart=__q.get('hubstart')==='1'||__q.get('solo')==='1'; }catch(e){}
   if(!__hubStart) return;
+  try{ document.documentElement.classList.add('rhythm-hubstart'); }catch(e){}
   function clickEl(el){ try{ if(el) el.click(); }catch(e){} }
   function clickId(id){ clickEl(document.getElementById(id)); }
   function clickSel(sel){ try{ clickEl(document.querySelector(sel)); }catch(e){} }
