@@ -9713,6 +9713,47 @@ setTimeout(function(){
           if(__favFm && __favFm.game && __favFm.game !== name) __favMatchOpen = false;
         } catch(e){}
       }
+      /* Fix A: a stamped flag naming a Pool match is a genuine duel entry — the menu pre-selects "Continue duel". The recompute above only knows the turn module's openMid, which never names a Pool match (handIntoPool tracks it in currentPoolMid instead), so without this the duel is listed but Solo stays pre-selected. Scoped to Pool: turn games keep the flag===openMid test. */
+      if(name === '8-ball-pool' && __favMatchOpen && __spFlagMid && typeof __favFm !== 'undefined' && __favFm && __favFm.game === '8-ball-pool'){
+        try { window.__spDuelEntryMid = __spFlagMid; } catch(e){}
+      }
+      /* Fix A (Holo 19:36 "Restarted cause froze and it started a game in ai rather than putting my back in the game with summerof69"): a Pool open with no stamped flag — after a freeze/restart the in-memory room state is gone — must not default to solo while a waiting/playing Pool match is open. Adopt the newest such match from the turn module's cache: stamp the flag, record the genuine entry, and point the rooms module at it, so the menu offers "Continue duel" and openGame's solo-branch clear below is skipped. (openMenu still clears the stored key at menu-open — existing SOLO-FIX behaviour — and the duel-continue re-saves it at START, so the frame still boots into the duel.) Solo stays available in the menu; picking it clears the keys at START. Cache-only: if the match cache has not loaded yet, no adoption happens (the tiles themselves only render from the cache, so a tap before load cannot name a match). */
+      if(name === '8-ball-pool' && !__spFlagMid && !__favMatchOpen){
+        var __poolFreshRoom = null;
+        try { __poolFreshRoom = window.__spPoolFreshRoom || null; window.__spPoolFreshRoom = null; } catch(e){}
+        /* A fresh room link (no match yet — the game creates it on entry) is not a restart resume: adopting a different live duel here would land the player in the wrong room. The marker above is consumed either way, so a later solo open is unaffected. */
+        if(!__poolFreshRoom){
+        try {
+          var __poolAdopt = null, __poolAdoptAt = -1;
+          var __poolMs = (window.holoTurn && typeof window.holoTurn.matches === 'function') ? window.holoTurn.matches() : {};
+          var __poolMe = (window.holoTurn && typeof window.holoTurn.me === 'function') ? window.holoTurn.me() : null;
+          /* Fix A (double-open guard): a hand-in (handIntoPool) already resolved this open's match into the rooms module's currentMatch() — and the flag for it may already have been consumed by an earlier openGame run for the same open (openBySlug, from a hash/popstate the hand-in triggered). Adopt THAT match, not the newest from the cache, or a second live duel in another room hijacks this open. Only when the rooms module names a match that is still live (waiting/playing) and involves me; otherwise fall through to the newest-live scan (restart resume). */
+          try {
+            var __poolCur = (window.holoRooms && typeof window.holoRooms.currentMatch === 'function') ? window.holoRooms.currentMatch() : null;
+            var __poolCm = __poolCur ? (__poolMs[__poolCur] || null) : null;
+            if(__poolCm && __poolCm.game === '8-ball-pool' && (__poolCm.status === 'waiting' || __poolCm.status === 'playing') && __poolMe && (__poolCm.aUid === __poolMe || __poolCm.bUid === __poolMe)){
+              __poolAdopt = __poolCur; __poolAdoptAt = __poolCm.updatedAt || 0;
+            }
+          } catch(e){}
+          if(!__poolAdopt){
+          Object.keys(__poolMs || {}).forEach(function(_mid){
+            var _m = __poolMs[_mid];
+            if(_m && _m.game === '8-ball-pool' && (_m.status === 'waiting' || _m.status === 'playing') && __poolMe && (_m.aUid === __poolMe || _m.bUid === __poolMe)){
+              var _at = _m.updatedAt || 0;
+              if(_at >= __poolAdoptAt){ __poolAdopt = _mid; __poolAdoptAt = _at; }
+            }
+          });
+          }
+          if(__poolAdopt){
+            __spFlagMid = __poolAdopt;
+            __favMatchOpen = true;
+            try { window.__spMatchOpenMid = __poolAdopt; } catch(e){}
+            try { window.__spDuelEntryMid = __poolAdopt; } catch(e){}
+            try { if(window.holoRooms && typeof window.holoRooms.adoptPoolMatch === 'function') window.holoRooms.adoptPoolMatch(__poolAdopt); } catch(e){}
+          }
+        } catch(e){}
+        }
+      }
       if(__favMatchOpen){ window.__holoSoloStart = false; window.__holoSoloReload = false; }
       else {
         var __favHashMid = null;
@@ -9951,8 +9992,8 @@ setTimeout(function(){
   }
   function spEsc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
   function spYourTurnHTML(g){
-    /* SIDEBAR-YOUR-TURN-2026-11-27 (Holo 2026-11-27 18:41): the sidebar "Your matches" list is gone — the sidebar holds just the "Your turn" button, the same yellow round button as the top nav (same look: solid yellow count circle + "Your turn" label). Tap it to go to Rooms, where each room shows its players and whose turn it is. The count + hidden state are synced by updateTurnIndicator() (same source as the nav button) and by renderSidePanels() after each render. */
-    return '<section class="sp-section" data-sp="yourturn"><button type="button" id="spTurnBtn" class="nav-actbtn" aria-label="Your turn — open Rooms" title="Your turn — open Rooms"><span id="spTurnBadge" hidden>0</span><span class="ti-label">Your turn</span></button></section>';
+    /* SIDEBAR-YOUR-TURN-2026-11-27 (Holo 2026-11-27 18:41): the sidebar "Your matches" list is gone — the sidebar holds just the "Your turn" button, the same yellow round button as the top nav (same look: solid yellow count circle + "Your turn" label). Tap it to go to Rooms, where each room shows its players and whose turn it is. Both buttons' counts + hidden states are synced by updateTurnIndicator() (same source as the nav button) and by renderSidePanels() after each render. (F1) The Accept? button sits beside it for challenges waiting on my accept. */
+    return '<section class="sp-section" data-sp="yourturn"><button type="button" id="spTurnBtn" class="nav-actbtn" aria-label="Your turn — open Rooms" title="Your turn — open Rooms"><span id="spTurnBadge" hidden>0</span><span class="ti-label">Your turn</span></button><button type="button" id="spAcceptBtn" class="nav-actbtn" aria-label="Accept — open Rooms" title="Accept — open Rooms"><span id="spAcceptBadge" hidden>0</span><span class="ti-label">Accept?</span></button></section>';
   }
   function spRoomMid(slug){
     /* ROOM-CHAT-2026-11-26 (Holo 20:56) + ROOM-CHAT-POPUP-2026-11-27: the match currently open for this game — a room open drops the how-to / challenge section for room games (the chat is a pop-up panel now, not the side slot). Solo keeps the how-to (roomMid is null there). Turn games (TTT/MM/RPS) via the turn module's open match (the same signal the matches list already uses to exclude the open match); Pool via the rooms module (handIntoPool tracks it — the turn module never opens Pool matches). */
@@ -10245,7 +10286,7 @@ setTimeout(function(){
   })();
   /* SIDEBAR-YOUR-TURN-2026-11-27 (Holo 2026-11-27 18:41): the sidebar "Your turn" button goes to Rooms (same as the nav button). (Replaces the ROOM-CHAT-2026-11-26 game-notifications click handler, removed with the notifications section.) */
   document.addEventListener('click', function(ev){
-    var t = ev.target && ev.target.closest ? ev.target.closest('#spTurnBtn') : null;
+    var t = ev.target && ev.target.closest ? ev.target.closest('#spTurnBtn, #spAcceptBtn') : null;
     if(!t) return;
     try { if(window.holoShowView) window.holoShowView('rooms'); } catch(e){}
   });
@@ -17001,6 +17042,14 @@ function signOutTester(){
   var lr = document.getElementById('loginRemember');
   if(lr) lr.checked = false;
   renderTesterAuth();
+  /* PILL-SIGNOUT-FIX-2026-11-29: the nav/sidebar "Your turn" +
+     "Accept?" pills kept their last rendered state after sign-out —
+     nothing re-ran updateTurnIndicator() (turnActionCount and
+     acceptActionCount gate on myUid(), and the 20s refresh is gated
+     the same way), and ensureIndicator() only ever creates hidden
+     buttons. Hide them now that the session is gone; both counts
+     read 0 with myUid() null, so nav + sidebar pills all hide. */
+  try { if(window.holoRoomChat && typeof window.holoRoomChat.updateTurnIndicator === 'function') window.holoRoomChat.updateTurnIndicator(); } catch(e){}
 }
 
 /* ============================================================
@@ -25366,7 +25415,7 @@ function renderTesterAuth(){
     var opp = (me && m.aUid === me) ? (m.bName || '') : (m.aName || '');
     if(!opp) opp = 'your friend';
     var line;
-    if(m.status === 'waiting') line = 'Waiting for ' + opp + ' to accept';
+    if(m.status === 'waiting') line = (me && m.bUid === me) ? 'Waiting for you to accept' : ('Waiting for ' + opp + ' to accept'); /* Fix A (guest path): the old line told the guest the HOST still had to accept — the wrong direction, and part of why the waiting room read as "not my game". Applies to every turn game, not only Pool. */
     else if(m.turn === me) line = 'Your turn';
     else line = 'Waiting on ' + opp;
     return { mid:mid, match:m, opp:opp, line:line };
@@ -26099,6 +26148,22 @@ function renderTesterAuth(){
     gmModeChanged = false; /* POPUP-STD-PHASE1-2026-11-29 (S1): a fresh menu open means no pick has changed yet — a stale true from an earlier menu (e.g. a rematch send) must not reload this game's frame on START. */
     /* HUB-FAVOURITES-SOLO-FIX-2026-11-27: clear this game's stored room-resume keys NOW, when the start menu opens — not only at START (see openGame). A frame that boots in a process holding a stale localStorage snapshot can otherwise resume the room even though the hub cleared the keys at START (observed: a Pool frame born ~300ms after the START-time clear still saw the old keys under load). Clearing at menu-open gives the clear seconds to propagate before any frame boots. A menu open never needs the room keys: rooms open via Rooms / "Your turn" / Inbox, and a duel started from this menu re-saves the keys itself when the match is created. Exiting the menu without START leaves the room itself untouched in /turnMatches + the hub index. */
     try { if(slug && window.holoClearSoloResume && window.holoClearSoloResume(slug)) window.__holoSoloReload = slug; } catch(e){}
+    /* DUEL-ENTRY-PRESELECT-2026-11-29: a genuine match entry arrives here
+       via the Play-tap interceptor (openMenu directly — openGame never
+       runs), so the entry marker openGame would have recorded (L9703) is
+       never set: "Continue duel" lists but Solo is pre-selected, and a
+       plain START lands in a solo game. Record the marker here, from the
+       same signal openGame uses — the match-open flag names the match
+       currently open for THIS game. A stale flag (null, or naming another
+       match/game) records nothing, so the stored Solo default stands. */
+    try {
+      var __duelFlagMid = window.__spMatchOpenMid || null;
+      if(__duelFlagMid && window.holoTurn && typeof window.holoTurn.openMatch === 'function' && typeof window.holoTurn.matches === 'function'){
+        var __duelOpenMid = window.holoTurn.openMatch();
+        var __duelM = window.holoTurn.matches()[__duelFlagMid];
+        if(__duelOpenMid && __duelFlagMid === __duelOpenMid && __duelM && __duelM.game === slug) window.__spDuelEntryMid = __duelOpenMid;
+      }
+    } catch(e){}
     try { window.__spMatchOpenMid = null; } catch(e){} /* SOLO-FIX-2026-11-29 (Fix C+): a menu open drops any stamped match-open flag — a "Your turn" tap / Rooms-tile tap stamps it with NO following openGame (the hash alone does not open the game), so it can sit stale and exempt the room at a later solo START. A genuine duel entry via this menu re-stamps the flag itself at START; entries via openGame already consumed it there. */
     try { if(slug === 'bowling' && window.holoTurn && typeof window.holoTurn.clearBowlingHandIn === 'function') window.holoTurn.clearBowlingHandIn(); } catch(e){} /* SOLO-FIX-2026-11-29 (Fix E9): a menu open drops any stale Bowling hand-in — the ready handshake would otherwise re-deliver the handed-in duel to a freshly booted solo frame. A genuine duel entry via this menu re-arms the hand-in itself at START. */
     if(slug) window.__holoSoloStart = true;
@@ -26248,6 +26313,69 @@ function renderTesterAuth(){
           var _cfr = document.getElementById('cribbageFrame'), _ccur = null;
           try { if(_cfr && _cfr.contentWindow && _cfr.contentWindow.holoCribbage && typeof _cfr.contentWindow.holoCribbage.matchId === 'function') _ccur = _cfr.contentWindow.holoCribbage.matchId(); } catch(e){}
           if(_ccur !== _duelStart.mid){ window.holoTurn.handIntoCribbage({ mid:_duelStart.mid }); _handed = true; }
+        } else if(currentSlug === '8-ball-pool' && window.holoRooms && typeof window.holoRooms.acceptMatch === 'function'){
+          /* Fix A (guest path — Brian 19:43: the waiting room booted a fresh solo break every time, 0 moves ever recorded): START with "Continue duel" enters the handed-in duel. Pool's hand-in only arms a post — it never clicks the card — so the card click below still runs; the frame must never be shown stale as the duel. When I am the guest of a waiting match, START is the accept gesture: accept through the hub (acceptMatch — the hub path; the game's own Accept button flips status only, never the turn, so a game-side accept would leave the challenger breaking first). The accept PATCH must carry the match's state (+board) — live R3 requires `state` on every 8-ball-pool match, so a status-only PATCH is DENIED on a match created without one (HV9ARF, Nov 26). The only true rack state lives in the loaded game frame (the hub cannot invent it — the game would apply a fake rack), so the frame loads FIRST and the accept waits until the frame has entered the match (matchId() names it), then carries the frame's serialize() — the true rack. The card click is suppressed (_handed) and this branch clicks it once itself to load the frame; after a successful accept the frame is nudged (postMessage holo-pool-match) so it re-reads the match as playing at once — no second reload, and the game's 4s poll is the backstop. If the accept is refused (pending-friend gate) or the frame never enters the match, re-open the menu instead of stranding the player on an empty frame. The host of a waiting match, or an already-playing match whose frame already holds the duel, needs no accept and no reload. */
+          var _pfr = document.getElementById('8-ball-poolFrame'), _pcur = null, _pm = null, _me = null;
+          try { if(_pfr && _pfr.contentWindow && _pfr.contentWindow.holoPoolFriend && typeof _pfr.contentWindow.holoPoolFriend.matchId === 'function') _pcur = _pfr.contentWindow.holoPoolFriend.matchId(); } catch(e){}
+          try { _pm = (window.holoTurn && typeof window.holoTurn.matches === 'function') ? window.holoTurn.matches()[_duelStart.mid] : null; } catch(e){}
+          try { _me = (window.holoTurn && typeof window.holoTurn.me === 'function') ? window.holoTurn.me() : null; } catch(e){}
+          if(_pm && _pm.status === 'waiting' && _me && _pm.bUid === _me){
+            _handed = true;
+            try { if(_pfr && _pfr.getAttribute('src')) _pfr.removeAttribute('src'); } catch(e){}
+            window.__holoHubStart = true;
+            /* Load the frame directly — NOT btn.click(): clicking the card re-enters startGame while the match is still waiting, which would run this branch again and recurse. holoOpenGame is the direct open (the pattern handIntoPool uses); __holoDirectStart is already set by this startGame, so openGame takes the direct branch and boots the frame. */
+            if(window.holoOpenGame) window.holoOpenGame(currentSlug);
+            var _tries = 0;
+            var _iv = setInterval(function(){
+              _tries++;
+              var _st = null, _bd = null, _ready = false;
+              try {
+                var _fw = _pfr && _pfr.contentWindow;
+                if(_fw && _fw.holoPoolFriend && typeof _fw.holoPoolFriend.matchId === 'function' && _fw.holoPoolFriend.matchId() === _duelStart.mid){
+                  _ready = true;
+                  if(typeof _fw.holoPoolFriend.serialize === 'function'){ try { _st = _fw.holoPoolFriend.serialize(); } catch(e){} }
+                  if(_st && _st.balls) _bd = _st.balls;
+                }
+              } catch(e){}
+              if(_ready || _tries >= 20){
+                clearInterval(_iv);
+                /* Fix A (Chromium 20:35 — the frame loads at menu time with the key cleared, boots solo, and START never re-handed the match to it, so the poll timed out and the accept went out STATELESS, which R3 denies): never accept without the frame holding the match AND giving a real rack. A stateless accept is a silent failure — re-open the menu (fail safe) so the player can retry or pick solo. */
+                if(!_ready || !_st || !_st.balls){
+                  try { var _pp0 = document.getElementById('pane-8-ball-pool'); if(_pp0 && !_pp0.hidden) openMenu(currentSlug); } catch(e){}
+                  return;
+                }
+                var _acc = null;
+                try { _acc = window.holoRooms.acceptMatch(_duelStart.mid, { state:_st, board:_bd }); } catch(e){ _acc = null; }
+                Promise.resolve(_acc).then(function(_ok){
+                  if(_ok){
+                    try { if(_pfr && _pfr.contentWindow) _pfr.contentWindow.postMessage({ type:'holo-pool-match', mid:_duelStart.mid }, '*'); } catch(e){}
+                  } else { try { var _pp2 = document.getElementById('pane-8-ball-pool'); if(_pp2 && !_pp2.hidden) openMenu(currentSlug); } catch(e){} }
+                });
+              }
+            }, 300);
+          } else if(_pcur !== _duelStart.mid){
+            /* Frame does not already hold this duel: force a fresh boot so a stale solo frame is never shown as the duel. _handed stays false; the card click below still runs. */
+            try { if(_pfr && _pfr.getAttribute('src')) _pfr.removeAttribute('src'); } catch(e){}
+            window.__holoHubStart = true;
+            /* Fix A (Chromium 20:35 — the re-booted frame's resume reads the match from RTDB, and if that read fails the frame boots solo AND deletes the stored key): watchdog — if the frame still does not hold the duel after ~10s, re-open the menu instead of leaving the player on a solo frame presented as the duel. Only fires while the pane is still visible and the menu is not already open. */
+            (function(){
+              var _wt = 0;
+              var _wv = setInterval(function(){
+                _wt++;
+                var _held = false;
+                try { var _fw2 = _pfr && _pfr.contentWindow; if(_fw2 && _fw2.holoPoolFriend && typeof _fw2.holoPoolFriend.matchId === 'function' && _fw2.holoPoolFriend.matchId() === _duelStart.mid) _held = true; } catch(e){}
+                if(_held || _wt >= 20){
+                  clearInterval(_wv);
+                  if(!_held){ try { var _pp3 = document.getElementById('pane-8-ball-pool'); if(_pp3 && !_pp3.hidden) openMenu(currentSlug); } catch(e){} }
+                }
+              }, 500);
+            })();
+          }
+          /* else: the frame already holds this playing duel — show it as-is, no reload. */
+        } else if(currentSlug === 'rock-paper-scissors' && window.holoTurn && typeof window.holoTurn.handIntoRPS === 'function'){ /* RPS hand-in: hand the duel into the frame when it does not already hold it, so pop-up Continue joins at once instead of leaving the frame on its own start menu (the key alone only joins after a Play-with-a-Friend tap). */
+          var _rfr = document.getElementById('RockPaperScissorsFrame'), _rcur = null;
+          try { if(_rfr && _rfr.contentWindow && typeof _rfr.contentWindow.rpsMid !== 'undefined') _rcur = _rfr.contentWindow.rpsMid; } catch(e){}
+          if(_rcur !== _duelStart.mid){ window.holoTurn.handIntoRPS({ mid:_duelStart.mid }); _handed = true; }
         }
       } catch(e){}
       if(!_handed){
@@ -27413,7 +27541,7 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
       var icon = TYPES[n.type] || '🔔';
       /* INBOX-DRAFT-FILTER-2026-11-23 (Holo 00:14): per-item Mark read on unread items */
       var actions = '';
-      if(n.link) actions += '<button type="button" class="btn btn-light inbox-open" data-link="' + esc(n.link) + '">Open</button>';
+      if(n.link){ var _isRoom = !!matchLinkParts(n.link); actions += '<button type="button" class="btn btn-light inbox-open' + (_isRoom ? ' inbox-room' : '') + '" data-link="' + esc(n.link) + '">' + (_isRoom ? 'Go to room' : 'Open') + '</button>'; }
       if(!n.read) actions += '<button type="button" class="btn btn-light inbox-markread">Mark read</button>';
       /* INBOX-EMAIL-2026-11-23 (Holo 08:33): archive only — no delete button */
       if(n.archived) actions += '<button type="button" class="btn btn-light inbox-unarchive">Unarchive</button>';
@@ -27437,7 +27565,9 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
       btn.addEventListener('click', function(){
         var link = btn.getAttribute('data-link') || '';
         markRead(btn.closest('.inbox-item').getAttribute('data-id'));
-        if(link.indexOf('game:') === 0){ openGameLink(link); }
+        var _rp = matchLinkParts(link);
+        if(_rp){ openRoomDirect(_rp.slug, _rp.mid); }
+        else if(link.indexOf('game:') === 0){ openGameLink(link); }
         else if(window.holoShowView){ window.holoShowView(link || 'main'); }
       });
     });
@@ -27813,6 +27943,110 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
     thread.appendChild(wrap);
     return true;
   }
+  /* NUDGE-ROOM-BUTTON-2026-11-29 (Holo 2026-11-29 20:19 "Yes" — a nudge should carry a button that
+     jumps straight into that game room): a match link is a
+     `game:<slug>?match=<mid>` link. matchLinkParts parses one (null when the
+     link names no match); openRoomDirect enters it WITHOUT the start pop-up —
+     the same steps as the menu's duel-continue START (stamp the match-open
+     flag, re-save the room-resume key), landing IN the duel.
+     SINGLE OPEN (duel-games diagnosis 2026-11-29 §2/§9): in Chrome a hash set
+     fires popstate synchronously and the hub's popstate handler runs
+     openBySlug (sets __holoDirectStart, clicks the card) — so the hash
+     navigation below IS the open. An extra card click here, or calling a
+     hand-in that clicks the card (handIntoBowling / handIntoBattleship /
+     handIntoCribbage), is a SECOND open: the pop-up opens over the duel and
+     openMenu's solo clear (E9) kills the hand-in and the room-resume key.
+     The frame joins from its room-resume key at boot (Bowling bwBoot,
+     Battleship bsBoot, Cribbage cbBoot, Pool pfBoot — including waiting
+     matches), so no hand-in post is needed for those. Two games have no
+     key-only join and need their hand-in post instead: Monster Match (no
+     resume key; handIntoMM, hash only, arms holo-mm-match) and Rock Paper
+     Scissors (the key alone only joins after a Play-with-a-Friend tap —
+     the frame auto-joins on ?match= or on the holo-rps-match post;
+     handIntoRPS, hash only, arms the post — build B).
+     Both hand-in calls are typeof-guarded, so this file is safe on the
+     fcb5debc base where handIntoRPS does not exist yet: RPS then falls back
+     to the key-only path (lands on the game's start menu, not solo) until
+     the RPS board/entry build lands in the merge. The hash-then-check below
+     also covers browsers that do NOT fire popstate on a hash set: if the
+     game did not open, one card click opens it instead — exactly one open
+     either way. The plain openGameLink path is untouched: taps that are NOT
+     the room button still go through the menu with "Continue duel"
+     pre-selected. */
+  function matchLinkParts(link){
+    if(!link || link.indexOf('game:') !== 0) return null;
+    var rest = link.slice(5); var qi = rest.indexOf('?');
+    var slug = qi === -1 ? rest : rest.slice(0, qi);
+    var mm = rest.match(/match=([A-Za-z0-9_-]+)/);
+    if(!slug || !mm || !mm[1]) return null;
+    return { slug:slug, mid:mm[1] };
+  }
+  /* DOM read of the currently visible game pane (mirrors visibleSlug, which
+     lives in another closure): the pane that is not hidden, or null. */
+  function roomVisibleSlug(){
+    try {
+      var pl = document.getElementById('player');
+      if(!pl || pl.hidden) return null;
+      var panes = pl.querySelectorAll('.game-pane');
+      for(var i = 0; i < panes.length; i++){
+        if(!panes[i].hidden) return panes[i].id.replace(/^pane-/, '');
+      }
+    } catch(e){}
+    return null;
+  }
+  function openRoomDirect(slug, mid){
+    if(!slug || !mid) return false;
+    try { if(window.holoTurn && typeof window.holoTurn.openSoon === 'function') window.holoTurn.openSoon(mid); } catch(e){}
+    try { window.__spMatchOpenMid = mid; } catch(e){}
+    /* Re-save this game's room-resume key so a fresh frame boots into the
+       duel (same map as the menu's duel-continue START). Pool also needs
+       pool8_mode='friend' — pfBoot only restores the stored match in
+       friend mode. */
+    try {
+      var _rk = { 'bowling':['bowling.duel.match'], 'rock-paper-scissors':['rps_friend_match'], 'battleship':['bs_friend_match'], '8-ball-pool':['pool8_friend_match'], 'cribbage':['cb_duel_match'] }[slug];
+      if(_rk) _rk.forEach(function(k){ try { localStorage.setItem(k, mid); } catch(e){} });
+      if(slug === '8-ball-pool'){ try { localStorage.setItem('pool8_mode', 'friend'); } catch(e){} }
+    } catch(e){}
+    /* Hand-in games only: Monster Match and Rock Paper Scissors arm their
+       post here (hash + post, NO card click — the correct single-open
+       shape). Bowling / Battleship / Cribbage hand-ins ALSO click the card,
+       which would be a second open — they are NOT called here; those frames
+       join from the key above. The RPS call is typeof-guarded: handIntoRPS
+       lands with the RPS board/entry build (build B);
+       until then RPS falls back to the key-only path below. */
+    var _handed = false;
+    try {
+      if(slug === 'monster-match' && window.holoTurn && typeof window.holoTurn.handIntoMM === 'function'){ window.holoTurn.handIntoMM({ mid:mid }); _handed = true; }
+      else if(slug === 'rock-paper-scissors' && window.holoTurn && typeof window.holoTurn.handIntoRPS === 'function'){ window.holoTurn.handIntoRPS({ mid:mid }); _handed = true; }
+    } catch(e){}
+    /* Single open. A hand-in above already set the hash (its popstate
+       opens the game in Chrome), so the hash is only set here when no
+       hand-in ran. The visible-pane check runs synchronously right after,
+       because the popstate open is synchronous in Chrome — if this browser
+       did not fire popstate, the pane is still not ours, so open with a
+       single card click instead. Exactly one open either way. (The hash
+       already naming this game is the only case that calls openGame
+       directly, and only when no hand-in ran — a hand-in's hash set must
+       never be followed by a second openGame call.) */
+    try {
+      var _th = '#game/' + slug;
+      if(!_handed){
+        if((location.hash || '') === _th){
+          window.__holoDirectStart = true;
+          if(typeof window.holoOpenGame === 'function') window.holoOpenGame(slug);
+        } else {
+          location.hash = _th;
+        }
+      }
+      if(roomVisibleSlug() !== slug){
+        window.__holoDirectStart = true;
+        var _card = document.querySelector('[data-game="' + slug + '"]');
+        if(_card) _card.click();
+        else if(typeof window.holoOpenGame === 'function') window.holoOpenGame(slug);
+      }
+    } catch(e){}
+    return true;
+  }
   /* TTT-ACCEPT-2026-11-24: a notice link may carry ?match=<mid> (turn notices do). The match id is handed to the turn module so the match opens itself; the hash stays the clean #game/<slug> (parseGameHash would not find a slug with a query suffix). */
   function openGameLink(link){
     var rest = link.slice(5); var qi = rest.indexOf('?'); var slug = qi === -1 ? rest : rest.slice(0, qi);
@@ -27903,10 +28137,13 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
       }
     }
     if(n.link){
-      var ob = document.createElement('button'); ob.type = 'button'; ob.className = 'btn btn-light'; ob.textContent = 'Open';
+      var _rp = matchLinkParts(n.link);
+      var ob = document.createElement('button'); ob.type = 'button'; ob.className = 'btn btn-light'; ob.textContent = _rp ? 'Go to room' : 'Open';
       ob.addEventListener('click', function(){
         var link = n.link || '';
-        if(link.indexOf('game:') === 0){ openGameLink(link); }
+        var _rp2 = matchLinkParts(link);
+        if(_rp2){ openRoomDirect(_rp2.slug, _rp2.mid); }
+        else if(link.indexOf('game:') === 0){ openGameLink(link); }
         else if(window.holoShowView){ window.holoShowView(link || 'main'); }
       });
       acts.appendChild(ob);
@@ -27984,7 +28221,7 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
   try { new MutationObserver(function(){ var v = document.body.getAttribute('data-view'); if(v === 'inbox') refresh(); else if(readingId) closeMessage(false); }).observe(document.body, { attributes:true, attributeFilter:['data-view'] }); } catch(e){}
   setInterval(tick, 60000);
   setTimeout(tick, 2500);
-  window.holoInbox = { refresh:refresh, markRead:markRead, markAllRead:markAllRead, archiveItem:archiveItem, openMessage:openMessage, closeMessage:closeMessage, section:function(){ return section; }, setSection:setSection, filter:inboxFilter, sendNotice:sendNotice, notifySelf:notifySelf, thankTester:thankTester, thankTesterMany:thankTesterMany, pluralThanksBody:thanksPluralBody, thankYouWording:THANK_YOU_WORDING, unreadCount:unreadCount, items:function(){ return items.slice(); } };
+  window.holoInbox = { refresh:refresh, markRead:markRead, markAllRead:markAllRead, archiveItem:archiveItem, openMessage:openMessage, openRoom:openRoomDirect, closeMessage:closeMessage, section:function(){ return section; }, setSection:setSection, filter:inboxFilter, sendNotice:sendNotice, notifySelf:notifySelf, thankTester:thankTester, thankTesterMany:thankTesterMany, pluralThanksBody:thanksPluralBody, thankYouWording:THANK_YOU_WORDING, unreadCount:unreadCount, items:function(){ return items.slice(); } };
 })();
 </script>
 <!-- FRIEND-REQUESTS-2026-11-22 (Holo 23:32): cross-device friend
@@ -30795,6 +31032,7 @@ body.duel-music-on #rcBubble{bottom:64px}
     if(!toUid || !notice) return Promise.resolve(null);
     var body = { type: String(notice.type || 'system').slice(0, 40), title: String(notice.title || '').slice(0, 120), body: thanksFooter(notice.body), createdAt: Date.now(), read: false };
     if(notice.link) body.link = String(notice.link).slice(0, 120);
+    if(notice.reportId) body.reportId = String(notice.reportId).slice(0, 80);
     return api('POST', '/users/' + encodeURIComponent(toUid) + '/notifications', body);
   }
   function winnerOf(board){
@@ -30814,6 +31052,9 @@ body.duel-music-on #rcBubble{bottom:64px}
   }
   var matches = {};   /* mid -> match */
   var openMid = null;
+  /* IN-ROOM-TURN-SOUND-2026-11-29 (Holo 2026-11-29 20:26 "No notification popup that its your turn if youre in the same gameroom. Should have a noise when its your turn"): the turn pop-up is suppressed while she is looking at the room (onInboxItems returns early on isViewingMatch) — and the chime meant to replace it (playTurnChime, Pool session fixes 2026-11-28) only ever fires for Pool, because Pool matches bypass the turn module so isViewingMatch is false for them; for every turn-module game the early return wins and no sound ever plays. So the turn is watched on the match data itself in render() (see checkRoomTurnSound): once per transition only. The baseline is set silently the first time a room is seen (open / load / first poll); a chime fires only when a room that was NOT my turn becomes my turn while it stays open. Never in solo (no room open), never with the room closed, never when muted. */
+  var _turnSoundMid = null;   /* open room the watcher last baselined */
+  var _turnSoundMine = false; /* whether it was my turn in that room at last sight */
   var _lastSideOpenMid = null; /* HUB-ROOM-CHAT-FIX-2026-11-27: the openMid the side panels were last synced for — see the render() hook below. */
   /* TTT-ACCEPT-2026-11-24: match to auto-open once its data lands (set when the player taps a turn-notice link carrying ?match=<mid>). */
   var pendingOpenMid = null;
@@ -30944,13 +31185,18 @@ body.duel-music-on #rcBubble{bottom:64px}
         }
         /* RPS-TURN-GAMES-2026-11-25: an RPS match reuses the TTT envelope
            (xUid/oUid/turn/status/winner/moves — the .validate children),
-           but with an EMPTY board and the game state in `state` — the
-           same payload the standalone game's rpsChallenge() sends, so
-           either side can create it. The hub never renders a board
-           for RPS (see openHtml): the game is the playable surface. */
+           with the game state in `state` — the same payload the standalone
+           game's rpsChallenge() sends, so either side can create it. The
+           board is 9 EMPTY CELLS, not []: R3 .validate requires a `board`
+           child on every non-Pool/Battleship match, and RTDB prunes an
+           empty array on write, so board:[] failed creation with 401 and
+           no RPS duel could ever exist. The cells are never read (picks
+           live in state.picks) — the board only satisfies the rules. The
+           hub never renders a board for RPS (see openHtml): the game is
+           the playable surface. */
         var wins0 = {}; wins0[me] = 0; wins0[uid] = 0;
-        /* Rematch settings step (2026-11-28): a rematch passes the finished match's second player as firstUid (standing alternation rule), mirroring the Bowling branch and challengePool H4. A fresh challenge passes no firstUid, so first is the challenger exactly as before. */
-        var cfFirst = (opts && opts.firstUid) || me, cfSecond = (cfFirst === me) ? uid : me;
+        /* Rematch settings step (2026-11-28): a rematch passes the finished match's second player as firstUid (standing alternation rule), mirroring the Bowling branch and challengePool H4. YOUR-TURN-D7-2026-11-29 (Holo 2026-11-29 19:20 "Accepter first everywhere"): a fresh challenge passes no firstUid, so first is the challenged friend (accepter-first, Pool/Bowling/Cribbage pattern — first = firstUid || uid). A rematch still starts with firstUid (alternation wins over accepter-first, same as Pool/Bowling/Cribbage). */
+        var cfFirst = (opts && opts.firstUid) || uid, cfSecond = (cfFirst === uid) ? me : uid;
         /* HUB-BOWLING-2026-11-27: the Bowling match shape (see E4a) — xUid/oUid are the first/second bowler (accepter first), board is the 42-number roll record, state carries mode + difficulty + frame + lastFrame. Room name + turn timer ride on the record via the ROOM-NAMES block below (same as the other games). */
         var match = (gSlug === 'bowling')
           ? { game:gSlug, aUid:me, bUid:uid, aName:myN, bName:String(name || friendName(uid)), xUid:bwFirst, oUid:bwSecond, board:bwBoard, turn:bwFirst, status:'waiting', winner:null, name:'Bowling duel', lastMoveAt:0, lastMoveBy:'', lastMoveCell:-1, history:[], moves:0, state:{ mode:bwMode, difficulty:bwDiff, frame:1, lastFrame:null }, createdAt:now, updatedAt:now }
@@ -30959,7 +31205,7 @@ body.duel-music-on #rcBubble{bottom:64px}
           : (gSlug === 'monster-match')
           ? { game:gSlug, aUid:me, bUid:uid, aName:myN, bName:String(name || friendName(uid)), xUid:cfFirst, oUid:cfSecond, board:(mmState && mmState.deck) || [], turn:cfFirst, status:'waiting', winner:null, lastMoveAt:0, lastMoveBy:'', lastMoveCell:-1, history:[], moves:0, state:mmState, createdAt:now, updatedAt:now }
           : (gSlug === 'rock-paper-scissors')
-          ? { game:gSlug, aUid:me, bUid:uid, aName:myN, bName:String(name || friendName(uid)), xUid:cfFirst, oUid:cfSecond, board:[], turn:cfFirst, status:'waiting', winner:null, lastMoveAt:0, lastMoveBy:'', lastMoveCell:-1, history:[], moves:0, state:{ round:1, first:cfFirst, need:3, bestOf:5, wins:wins0, picks:{}, lastResult:null }, createdAt:now, updatedAt:now }
+          ? { game:gSlug, aUid:me, bUid:uid, aName:myN, bName:String(name || friendName(uid)), xUid:cfFirst, oUid:cfSecond, board:['','','','','','','','',''], turn:cfFirst, status:'waiting', winner:null, lastMoveAt:0, lastMoveBy:'', lastMoveCell:-1, history:[], moves:0, state:{ round:1, first:cfFirst, need:3, bestOf:5, wins:wins0, picks:{}, lastResult:null }, createdAt:now, updatedAt:now }
           : { game:gSlug, aUid:me, bUid:uid, aName:myN, bName:String(name || friendName(uid)), xUid:cfFirst, oUid:cfSecond, board:['','','','','','','','',''], turn:cfFirst, status:'waiting', winner:null, lastMoveAt:0, lastMoveBy:'', lastMoveCell:-1, history:[], moves:0, createdAt:now, updatedAt:now };
         /* ROOM-NAMES-SETTINGS-2026-11-27: the host names the room at creation (optional) + sets the turn timer. Stored on the match record so both players read it from the same cache. */
         try {
@@ -30974,8 +31220,8 @@ body.duel-music-on #rcBubble{bottom:64px}
           api('PUT', '/users/' + encodeURIComponent(uid) + '/turnMatches/' + encodeURIComponent(mid), true);
           if(!!mmOpts.autoAccept && match.bUid === me){
             /* Swapped rematch: I am bUid, so waiting to playing is mine to flip (pending rules: only bUid accepts). The new first player gets a turn notice, not an invite — the match is already playing. */
-            api('PATCH', '/turnMatches/' + encodeURIComponent(mid), { status:'playing', updatedAt:Date.now() }).then(function(){
-              match.status = 'playing'; match.updatedAt = Date.now();
+            api('PATCH', '/turnMatches/' + encodeURIComponent(mid), { status:'playing', turn:match.xUid, updatedAt:Date.now() }).then(function(){
+              match.status = 'playing'; match.turn = match.xUid; match.updatedAt = Date.now();
               /* HUB-BOWLING-2026-11-27 (Holo 2026-11-27 22:23 "The your turn dm messages are annoying"): the rematch-start turn DM is STOPPED — the match still flips to playing and opens, and the top-nav 'Your turn' indicator + Rooms show the new first player it is their move. The sendNotice that used to fire here ('Your turn in <game> — <name> started a rematch — you go first') is gone; nothing else in this branch changes. Per-move turn notices stay stopped (see makeMove). */
               /* (no sendNotice here any more) */
               try { if(window.holoRoomChat) window.holoRoomChat.updateTurnIndicator(); } catch(e){}
@@ -31019,14 +31265,17 @@ body.duel-music-on #rcBubble{bottom:64px}
     /* CRIBBAGE-DUEL: the accepter deals the first hand in the game, then the game file accepts (cbAccept PATCHes state+status, carrying the deal — it refuses until the deck is dealt). The hub must NOT flip status to 'playing' here — the deal would be missing from state. Hand the match into the game; it opens the deal for the accepter. */
     if(m.game === 'cribbage'){ handIntoCribbage({ mid:mid }); return; }
     if(!rateOk()){ toast('Slow down a little.'); return; }
-    api('PATCH', '/turnMatches/' + encodeURIComponent(mid), { status:'playing', updatedAt:Date.now() }).then(function(r){
+    /* D7 (Gomoku/panel pattern): accept establishes the turn from the stored first player (xUid) — the accepter on a fresh challenge, the alternation pick on a rematch. */
+    api('PATCH', '/turnMatches/' + encodeURIComponent(mid), { status:'playing', turn:m.xUid, updatedAt:Date.now() }).then(function(r){
       if(r === null){ toast('That did not save — the new rules publish is still pending.'); return; }
-      m.status = 'playing'; m.updatedAt = Date.now(); render();
+      m.status = 'playing'; m.turn = m.xUid; m.updatedAt = Date.now(); render();
       myName().then(function(myN){
         /* MM-DUEL-2026-11-26: in a Monster Match Beat my score duel the
            challenger already played, so the turn belongs to the accepter
            (the "Your turn" notice would otherwise point at the wrong
-           player). Same board and Take turns keep the challenger first. */
+           player). Same board and Take turns go to the stored first player
+           (D7: the accepter on a fresh challenge, the alternation pick on
+           a rematch) — set by the accept PATCH above. */
         if(m.game === 'monster-match' && m.state && m.state.mode === 'beat-score'){
           api('PATCH', '/turnMatches/' + encodeURIComponent(mid), { turn:me, updatedAt:Date.now() }).then(function(){
             m.turn = me; render();
@@ -31077,9 +31326,9 @@ body.duel-music-on #rcBubble{bottom:64px}
 /* ROOM-CHAT-2026-11-26 (Holo 19:25): automatic turn notices STOP — the top-nav "Your turn" indicator replaces them (the other player sees it on their own client when their matches poll). */
           try { if(window.holoRoomChat) window.holoRoomChat.updateTurnIndicator(); } catch(e){}
         } else if(status === 'won'){
-          sendNotice(opp.uid, { type:'turn', title:'Tic Tac Toe — ' + myN + ' won', body:myN + ' won Tic Tac Toe vs you at ' + timeShort(now) + '. Tap to rematch.', link:'game:tic-tac-toe?match=' + mid });
+          sendNotice(opp.uid, { type:'system', reportId:'duel-result-v1', title:'Tic Tac Toe — ' + myN + ' won', body:myN + ' won Tic Tac Toe vs you at ' + timeShort(now) + '. Tap to rematch.', link:'game:tic-tac-toe?match=' + mid });
         } else {
-          sendNotice(opp.uid, { type:'turn', title:'Tic Tac Toe — draw', body:'Your Tic Tac Toe game vs ' + myN + ' ended in a draw at ' + timeShort(now) + '. Tap to rematch.', link:'game:tic-tac-toe?match=' + mid });
+          sendNotice(opp.uid, { type:'system', reportId:'duel-result-v1', title:'Tic Tac Toe — draw', body:'Your Tic Tac Toe game vs ' + myN + ' ended in a draw at ' + timeShort(now) + '. Tap to rematch.', link:'game:tic-tac-toe?match=' + mid });
         }
       });
     });
@@ -31229,12 +31478,39 @@ body.duel-music-on #rcBubble{bottom:64px}
       document.body.classList.toggle('sp-ttt-match', !!matchOpen);
     } catch(e){}
   }
+  /* In-room turn sound: watch the open room's turn on the match data itself. render() runs on every 20s match poll and on every open/close, so a flip to my turn is heard within one poll — no new channel, no new polling, no notices, and the turn pop-up stays suppressed in-room (the sound IS the alert). */
+  function checkRoomTurnSound(me){
+    try {
+      if(!me){ _turnSoundMid = null; _turnSoundMine = false; return; }
+      var mid = openMid, m = mid ? matches[mid] : null;
+      if(!m && window.holoRooms && typeof window.holoRooms.currentMatch === 'function'){
+        /* Pool rooms are not held by the turn module (openMid stays null) — the Pool module tracks the open room instead. */
+        var pm = null;
+        try { pm = window.holoRooms.currentMatch(); } catch(e){}
+        if(pm){
+          mid = pm;
+          try { m = (typeof window.holoRooms.match === 'function') ? window.holoRooms.match(pm) : (matches[pm] || null); } catch(e){ m = matches[pm] || null; }
+        }
+      }
+      if(!mid || !m){ _turnSoundMid = null; _turnSoundMine = false; return; } /* room closed, or its data has not landed yet — the next open baselines silently */
+      var isMine = !!(m.status === 'playing' && m.turn === me);
+      if(_turnSoundMid !== mid){ _turnSoundMid = mid; _turnSoundMine = isMine; return; } /* new room / first sight — baseline silently: never a chime on load, or on opening a room that is already my turn */
+      if(!_turnSoundMine && isMine && !muted[mid]){
+        _turnSoundMine = true;
+        /* the existing turn chime: respects the pop-up sound mute and defaults to the chime when no sound has been picked yet; the Settings "Sound effects" toggle gates it too (hub audio gate). */
+        try { if(window.holoNotifyPopups && typeof window.holoNotifyPopups.playTurnChime === 'function') window.holoNotifyPopups.playTurnChime(); } catch(e){}
+        return;
+      }
+      _turnSoundMine = isMine;
+    } catch(e){}
+  }
   function render(){
     var root = document.getElementById('turnPlay');
     if(!root) return;
     var me = myUid();
     if(!me){
       root.innerHTML = '<h3 class="turn-head">Play a friend — turn-based</h3><p class="turn-sub">Sign in to challenge a friend to Tic Tac Toe. Take turns whenever you like — no live server needed.</p>';
+      _turnSoundMid = null; _turnSoundMine = false; /* in-room turn sound: signed out — drop the baseline so a later sign-in baselines silently */
       return;
     }
     var friends = [];
@@ -31300,6 +31576,8 @@ body.duel-music-on #rcBubble{bottom:64px}
         }
       }
     } catch(e){}
+    /* In-room turn sound: watch the open room's turn — chimes once when it flips to me (see checkRoomTurnSound). */
+    try { checkRoomTurnSound(me); } catch(e){}
   }
   /* RPS-TURN-GAMES-2026-11-25: the hub panel for an RPS match is a
      SUMMARY only — score, last round, Accept/Decline, and an Open
@@ -31643,6 +31921,46 @@ body.duel-music-on #rcBubble{bottom:64px}
       setTimeout(function(){ clearInterval(iv); }, 10000);
     }
   }
+  function handIntoRPS(opts){
+    /* RPS-BOARD-ENTRY-FIX-2026-11-29: RPS had no hand-in — its only join paths were
+       ?match= in the frame URL and the rps_friend_match localStorage key,
+       which only the pop-up duel-continue START re-saved, so the
+       match-view Open button and the Friends Your-turn button opened the
+       game solo (2026-11-29 duel diagnosis section 4). Save the key,
+       stamp the match-open flag, and open by hash ONLY: a hash set fires
+       popstate synchronously in Chrome -> openBySlug -> card click ->
+       openGame, and a direct card click on top would double-open the
+       game (the Bowling kill chain). openGame treats the stamped open as
+       a match open, so it never clears the key. The frame listens for
+       'holo-rps-match' (game file) and joins on load + the 2s fallback,
+       so an already-loaded frame joins too. */
+    try { if(opts && opts.mid) localStorage.setItem('rps_friend_match', opts.mid); } catch(e){}
+    try { if(opts && opts.mid) window.__spMatchOpenMid = opts.mid; } catch(e){}
+    try { location.hash = '#game/rock-paper-scissors'; } catch(e){}
+    var sent = false;
+    function send(){
+      if(sent) return;
+      var fr = document.getElementById('RockPaperScissorsFrame');
+      if(!fr){ var pane = document.getElementById('pane-rock-paper-scissors'); if(pane) fr = pane.querySelector('iframe'); }
+      if(!fr || !fr.contentWindow) return;
+      sent = true;
+      try { fr.contentWindow.postMessage({ type:'holo-rps-match', mid:opts.mid }, '*'); } catch(e){}
+    }
+    function arm(){
+      var fr = document.getElementById('RockPaperScissorsFrame');
+      if(!fr){ var pane = document.getElementById('pane-rock-paper-scissors'); if(pane) fr = pane.querySelector('iframe'); }
+      if(fr){
+        try { fr.addEventListener('load', send, { once:true }); } catch(e){ fr.addEventListener('load', send); }
+        setTimeout(send, 2000);
+        return true;
+      }
+      return false;
+    }
+    if(!arm()){
+      var iv = setInterval(function(){ if(arm()) clearInterval(iv); }, 400);
+      setTimeout(function(){ clearInterval(iv); }, 10000);
+    }
+  }
   /* HUB-BATTLESHIP-2026-11-27: hand a Battleship match / challenge / rematch into the game frame by postMessage (the game listens for 'holo-bs-match' / 'holo-bs-challenge' / 'holo-bs-rematch'). Posted once: the load event or the 2s fallback, whichever lands first — plus a re-send on the game's 'holo-bs-ready' (the Pool H3 lesson: the frame may boot after the hand-in was sent). A match open sets __holoDirectStart so the hub pop-up is skipped and the game opens straight to placement / battle (Bowling plan §5). The game file is place-first: a challenge is placed in the game (the row is created by bsChallenge after all five ships are placed), an accept is placed then accepted (bsAccept PATCHes state+status), a rematch is placed again (a fresh row). The hub never POSTs or PATCHes a Battleship row — it has no fleet to put in state. */
   var bsHand = { kind:null, mid:null, uid:null, name:null, firstUid:null, opts:null, rematchOf:null, oppUid:null, oppName:null, sent:false, bound:false };
   function bsHandPost(){
@@ -31666,7 +31984,13 @@ body.duel-music-on #rcBubble{bottom:64px}
     opts = opts || {};
     try { window.__holoDirectStart = true; } catch(e){}
     if(opts.mid){ try { window.__spMatchOpenMid = opts.mid; openMid = opts.mid; render(); } catch(e){} }
-    try { location.hash = '#game/battleship'; } catch(e){}
+    /* SINGLE-OPEN-2026-11-29 (same double-open fix as handIntoBowling):
+       no hash set — in Chrome it fired popstate and openBySlug opened
+       the game first, so the card click below opened it a second time
+       as a solo open and the start pop-up opened over placement with
+       Solo pre-selected (the entry marker is nulled by the second
+       openGame), leaving no way into the duel. The click alone opens
+       it exactly once; onPlayerChange still pushes #game/battleship. */
     bsHand.kind = opts.type || (opts.mid ? 'match' : 'challenge');
     bsHand.mid = opts.mid || null;
     bsHand.uid = opts.uid || null;
@@ -31690,10 +32014,17 @@ body.duel-music-on #rcBubble{bottom:64px}
       var iv = setInterval(function(){ if(arm()) clearInterval(iv); }, 400);
       setTimeout(function(){ clearInterval(iv); }, 10000);
     }
-    /* HUB-BATTLESHIP-2026-11-27 (game-open fix, verified 2026-11-27): a hash set alone does NOT open the game. The hashchange handler ignores #game/<slug> (viewFromHash returns null for game hashes) and openBySlug runs only on popstate / page load, so after a challenge the frame's src stayed empty — and handIntoMM behaves identically in the harness (the MM control test fails the same way). The hash is still set above so the URL stays a deep link, but the game itself is opened the way a deep link does it: stamp __holoDirectStart (set at the top of this function) and click the Battleship card, which funnels through openGame -> startNow and loads the frame. The load listener above is armed before this click, so the hand-in posts as soon as the frame loads; the 2s fallback and the holo-bs-ready re-send cover a frame that was already running. */
+    /* SINGLE-OPEN-2026-11-29 (see the hash-site note above): the card
+       click alone opens the game exactly once — stamp __holoDirectStart
+       (set at the top of this function) and click the Battleship card,
+       which funnels through openGame -> startNow and loads the frame.
+       The load listener above is armed before this click, so the
+       hand-in posts as soon as the frame loads; the 2s fallback and
+       the holo-bs-ready re-send cover a frame that was already running. */
     try {
       var __bsCard = document.querySelector('[data-game="battleship"]');
       if (__bsCard) __bsCard.click();
+      else if (window.holoOpenGame) window.holoOpenGame('battleship'); /* card missing: open directly — the same single openGame call */
     } catch (e) {}
     if(!bsHand.bound){
       bsHand.bound = true;
@@ -31754,7 +32085,7 @@ body.duel-music-on #rcBubble{bottom:64px}
       try { if(window.holoSidePanels && typeof window.holoSidePanels.syncFab === 'function') window.holoSidePanels.syncFab(); } catch(e){}
     });
   }
-  /* HUB-BOWLING-2026-11-27: hand a Bowling match into the game frame by postMessage (the game listens for 'holo-bowling-match' and joins via bwJoinMatch). Posted once: the load event or the 2s fallback, whichever lands first — plus a re-send on the game's 'holo-bowling-ready' (the Pool H3 lesson: bwBoot posts ready on every frame reload, so a re-send after a reload is safe). A match open sets __holoDirectStart so the hub pop-up is skipped and the game opens straight to the duel board (plan §5). The hub POSTs the row itself (challenge / rematch) — the game has no holo-bowling-challenge handler; the game file's bwChallenge is rematch-only in v1 (its in-game Rematch button). The hash alone does NOT open the game (the Battleship game-open fix): stamp __holoDirectStart and click the Bowling card, funneling through openGame -> startNow. */
+  /* HUB-BOWLING-2026-11-27: hand a Bowling match into the game frame by postMessage (the game listens for 'holo-bowling-match' and joins via bwJoinMatch). Posted once: the load event or the 2s fallback, whichever lands first — plus a re-send on the game's 'holo-bowling-ready' (the Pool H3 lesson: bwBoot posts ready on every frame reload, so a re-send after a reload is safe). A match open sets __holoDirectStart so the hub pop-up is skipped and the game opens straight to the duel board (plan §5). The hub POSTs the row itself (challenge / rematch) — the game has no holo-bowling-challenge handler; the game file's bwChallenge is rematch-only in v1 (its in-game Rematch button). SINGLE-OPEN-2026-11-29: the hash set used to sit here too — removed, because in Chrome it fired popstate and opened the game a second time (see the note at the hash site). The card click alone opens the game exactly once, funneling through openGame -> startNow. */
   var bwHand = { mid:null, sent:false, bound:false, poll:null };
   /* SOLO-FIX-2026-11-29 (Fix E9): drop a stale Bowling hand-in. A solo open must not let an earlier duel hand-in re-deliver the duel to a freshly booted solo frame — the ready handshake re-sends bwHand.mid on every frame reload, and bwBoot posts mid:null at boot, so the stale-mid guard never fires. A genuine duel entry re-arms the hand-in itself (handIntoBowling / the duel-continue START). */
   function clearBowlingHandIn(){
@@ -31775,7 +32106,17 @@ body.duel-music-on #rcBubble{bottom:64px}
     opts = opts || {};
     try { window.__holoDirectStart = true; } catch(e){}
     if(opts.mid){ try { window.__spMatchOpenMid = opts.mid; openMid = opts.mid; render(); } catch(e){} }
-    try { location.hash = '#game/bowling'; } catch(e){}
+    /* BOWLING-ENTRY-FIX-2026-11-29: NO hash set here. Setting it fired
+       popstate synchronously in Chrome, so openBySlug opened the game
+       (consuming the match flag + __holoDirectStart) and the card click
+       below opened it a SECOND time as a solo open: the start pop-up
+       opened over the duel and its E9 clear killed this hand-in
+       (bwHand.mid=null, no holo-bowling-match post ever fired). The
+       card click alone opens the game exactly once (direct start, flag
+       intact); onPlayerChange still pushes #game/bowling when the
+       player shows, so the deep link survives. Works under both
+       browser behaviours (popstate-firing or not) because it never
+       depends on popstate at all. */
     bwHand.mid = opts.mid || null;
     bwHand.sent = false;
     try { if(bwHand.poll) { clearInterval(bwHand.poll); bwHand.poll = null; } } catch(e){} /* a newer hand-in supersedes any running converge poll */
@@ -31814,6 +32155,7 @@ body.duel-music-on #rcBubble{bottom:64px}
     try {
       var __bwCard = document.querySelector('[data-game="bowling"]');
       if (__bwCard) __bwCard.click();
+      else if (window.holoOpenGame) window.holoOpenGame('bowling'); /* card missing (filtered view): open directly — the same single openGame call, direct start stamped above */
     } catch (e) {}
     if(!bwHand.bound){
       bwHand.bound = true;
@@ -31828,7 +32170,7 @@ body.duel-music-on #rcBubble{bottom:64px}
       });
     }
   }
-  /* CRIBBAGE-DUEL: hand a Cribbage match into the game frame by postMessage (the game listens for 'holo-cb-match' and joins via cbJoinMatch). Posted once: the load event or the 2s fallback, whichever lands first — plus a re-send on the game's 'holo-cb-ready' (the Pool H3 lesson: cbBoot posts ready on every frame reload, so a re-send after a reload is safe). A match open sets __holoDirectStart so the hub pop-up is skipped and the game opens straight to the duel table. The hub POSTs the row itself (challenge / rematch) — the game has no holo-cribbage-challenge handler; the game file's cbChallenge is not wired in v1 (fresh duels are created by the hub). The hash alone does NOT open the game (the Battleship game-open fix): stamp __holoDirectStart and click the Cribbage card, funneling through openGame -> startNow. */
+  /* CRIBBAGE-DUEL: hand a Cribbage match into the game frame by postMessage (the game listens for 'holo-cb-match' and joins via cbJoinMatch). Posted once: the load event or the 2s fallback, whichever lands first — plus a re-send on the game's 'holo-cb-ready' (the Pool H3 lesson: cbBoot posts ready on every frame reload, so a re-send after a reload is safe). A match open sets __holoDirectStart so the hub pop-up is skipped and the game opens straight to the duel table. The hub POSTs the row itself (challenge / rematch) — the game has no holo-cribbage-challenge handler; the game file's cbChallenge is not wired in v1 (fresh duels are created by the hub). SINGLE-OPEN-2026-11-29: the hash set used to sit here too — removed, because in Chrome it fired popstate and opened the game a second time (see the note at the hash site). The card click alone opens the game exactly once, funneling through openGame -> startNow. */
   var cbHand = { mid:null, sent:false, bound:false, poll:null };
   function cbHandPost(){
     var fr = document.getElementById('cribbageFrame');
@@ -31845,7 +32187,13 @@ body.duel-music-on #rcBubble{bottom:64px}
     opts = opts || {};
     try { window.__holoDirectStart = true; } catch(e){}
     if(opts.mid){ try { window.__spMatchOpenMid = opts.mid; openMid = opts.mid; render(); } catch(e){} }
-    try { location.hash = '#game/cribbage'; } catch(e){}
+    /* SINGLE-OPEN-2026-11-29 (same double-open fix as handIntoBowling):
+       no hash set — in Chrome it fired popstate and openBySlug opened
+       the game first, so the card click below opened it a second time
+       as a solo open and the start pop-up opened over the table with
+       Solo pre-selected, leaving no way into the duel. The click alone
+       opens it exactly once; onPlayerChange still pushes
+       #game/cribbage. */
     cbHand.mid = opts.mid || null;
     cbHand.sent = false;
     try { if(cbHand.poll) { clearInterval(cbHand.poll); cbHand.poll = null; } } catch(e){} /* a newer hand-in supersedes any running converge poll */
@@ -31884,6 +32232,7 @@ body.duel-music-on #rcBubble{bottom:64px}
     try {
       var __cbCard = document.querySelector('[data-game="cribbage"]');
       if (__cbCard) __cbCard.click();
+      else if (window.holoOpenGame) window.holoOpenGame('cribbage'); /* card missing: open directly — the same single openGame call */
     } catch (e) {}
     if(!cbHand.bound){
       cbHand.bound = true;
@@ -31922,6 +32271,8 @@ body.duel-music-on #rcBubble{bottom:64px}
         if(g === 'bowling' && openMid){ handIntoBowling({ mid:openMid }); return; }
         /* CRIBBAGE-DUEL: the hash alone does not carry the match id — hand the open match into the Cribbage frame (the game listens for 'holo-cb-match'). */
         if(g === 'cribbage' && openMid){ handIntoCribbage({ mid:openMid }); return; }
+        /* RPS hand-in: the hash alone does not carry the match id — hand the open match into the Rock Paper Scissors frame (the game listens for 'holo-rps-match' and reads rps_friend_match). */
+        if(g === 'rock-paper-scissors' && openMid){ handIntoRPS({ mid:openMid }); return; }
         try { if(openMid) window.__spMatchOpenMid = openMid; } catch(e){} /* START-POPUP-FIX-2026-11-27: the match-view Open button opens the already-open match by hash — stamp the match-open flag before navigating, so openGame does not close it. */
         try { location.hash = '#game/' + g; } catch(e){}
       });
@@ -31972,6 +32323,7 @@ body.duel-music-on #rcBubble{bottom:64px}
     btn.addEventListener('click', function(ev){
       ev.stopPropagation();
       var mm = matches[btn.getAttribute('data-turn-mid')];
+      /* Fix A: this Pool branch already routes through holoRooms.openMatch → handIntoPool, which now opens the game directly (before Fix A the hand-in only set a hash and the game never opened). No code change — verified by the guest/host jsdom checks. */
       if(mm && mm.game === '8-ball-pool' && window.holoRooms && window.holoRooms.openMatch){ window.holoRooms.openMatch(btn.getAttribute('data-turn-mid')); return; }
       /* MM-DUEL-2026-11-26: a Monster Match turn opens the game with the
          match handed in, same as the panel Open button. */
@@ -31980,6 +32332,8 @@ body.duel-music-on #rcBubble{bottom:64px}
       if(mm && mm.game === 'battleship'){ openMid = btn.getAttribute('data-turn-mid'); render(); handIntoBattleship({ mid:openMid }); return; }
       /* HUB-BOWLING-2026-11-27: a Bowling turn opens the game with the match handed in, same as the panel Open button. */
       if(mm && mm.game === 'bowling'){ openMid = btn.getAttribute('data-turn-mid'); render(); handIntoBowling({ mid:openMid }); return; }
+      /* RPS hand-in: a Rock Paper Scissors turn opens the game with the match handed in, same as the panel Open button. */
+      if(mm && mm.game === 'rock-paper-scissors'){ openMid = btn.getAttribute('data-turn-mid'); render(); handIntoRPS({ mid:openMid }); return; }
       openMid = btn.getAttribute('data-turn-mid'); render();
       try { if(openMid) window.__spMatchOpenMid = openMid; } catch(e){} /* START-POPUP-FIX-2026-11-27: this "Your turn" tap opens a match by hash — stamp the match-open flag before navigating, so openGame does not close the match it is opening. */
       try { location.hash = '#game/' + (mm ? mm.game : 'tic-tac-toe'); } catch(e){}
@@ -32075,7 +32429,7 @@ body.duel-music-on #rcBubble{bottom:64px}
   setInterval(function(){ injectFriendCardButtons(); }, 5000);
   setTimeout(function(){ buildUI(); loadMatches(); injectFriendCardButtons(); }, 2500);
   window.addEventListener('hashchange', function(){ try { if((location.hash || '').indexOf('#game/tic-tac-toe') !== -1){ var pm = pendingMatchFromHash(); if(pm){ pendingOpenMid = pm; try { window.__spMatchOpenMid = pm; } catch(e){} /* START-POPUP-FIX-2026-11-27: a typed #game/<slug>?match=<mid> link is a match open — stamp the flag before its data lands. */ } loadMatches(); } } catch(e){} });
-  window.holoTurn = { challenge:challenge, refresh:loadMatches, matches:function(){ return matches; }, turnGames:function(){ return TURN_GAMES.slice(); }, myTurnCount:myTurnCount, statusText:statusText, gameName:turnGameName, me:function(){ return myUid(); }, isMuted:function(mid){ return !!muted[mid]; }, block:function(mid){ blockOpponent(mid); }, open:function(mid){ openMid = mid; try { window.__spMatchOpenMid = mid || null; } catch(e){} /* START-POPUP-FIX-2026-11-27: opening a match (or closing it with null) stamps / clears the match-open flag, so the hash navigation that follows is recognised as a match open by openGame. */ render(); }, openSoon:function(mid){ pendingOpenMid = mid; try { window.__spMatchOpenMid = mid || null; } catch(e){} /* START-POPUP-FIX-2026-11-27: an Inbox game: link opens its match — stamp the flag even while the match data is still loading; the flag waits until openGame consumes it (loadMatches deliberately does NOT re-stamp). */ if(matches[mid] && !muted[mid]){ openMid = mid; render(); } else if(mid && !matches[mid]){ /* HUB-BATTLESHIP-2026-11-27: an Inbox game: link to a match the hub has never seen — the game file created it and never wrote the hub's index. Fetch and adopt it if it is a Battleship match involving me, so the link opens instead of landing on an empty match view. */ bsAdoptMatch(mid); } }, accept:accept, openMatch:function(){ return openMid; }, handIntoMM:handIntoMM, handIntoBattleship:handIntoBattleship, handIntoBowling:handIntoBowling, clearBowlingHandIn:clearBowlingHandIn, handIntoCribbage:handIntoCribbage }; /* CRIBBAGE-DUEL */ /* HUB-BATTLESHIP-2026-11-27 */ /* HUB-BOWLING-2026-11-27 */
+  window.holoTurn = { challenge:challenge, refresh:loadMatches, matches:function(){ return matches; }, turnGames:function(){ return TURN_GAMES.slice(); }, myTurnCount:myTurnCount, statusText:statusText, gameName:turnGameName, me:function(){ return myUid(); }, isMuted:function(mid){ return !!muted[mid]; }, block:function(mid){ blockOpponent(mid); }, open:function(mid){ openMid = mid; try { window.__spMatchOpenMid = mid || null; } catch(e){} /* START-POPUP-FIX-2026-11-27: opening a match (or closing it with null) stamps / clears the match-open flag, so the hash navigation that follows is recognised as a match open by openGame. */ render(); }, openSoon:function(mid){ pendingOpenMid = mid; try { window.__spMatchOpenMid = mid || null; } catch(e){} /* START-POPUP-FIX-2026-11-27: an Inbox game: link opens its match — stamp the flag even while the match data is still loading; the flag waits until openGame consumes it (loadMatches deliberately does NOT re-stamp). */ if(matches[mid] && !muted[mid]){ openMid = mid; render(); } else if(mid && !matches[mid]){ /* HUB-BATTLESHIP-2026-11-27: an Inbox game: link to a match the hub has never seen — the game file created it and never wrote the hub's index. Fetch and adopt it if it is a Battleship match involving me, so the link opens instead of landing on an empty match view. */ bsAdoptMatch(mid); } }, accept:accept, openMatch:function(){ return openMid; }, handIntoMM:handIntoMM, handIntoBattleship:handIntoBattleship, handIntoBowling:handIntoBowling, clearBowlingHandIn:clearBowlingHandIn, handIntoCribbage:handIntoCribbage, handIntoRPS:handIntoRPS }; /* CRIBBAGE-DUEL */ /* HUB-BATTLESHIP-2026-11-27 */ /* HUB-BOWLING-2026-11-27 */
 })();
 </script>
 
@@ -32566,6 +32920,46 @@ body.duel-music-on #rcBubble{bottom:64px}
   }
 
   /* ---------- challenge: room + match ---------- */
+  /* CLOSE-STATE-FIX-2026-11-29: live R3 .validate requires `state` on
+     every 8-ball-pool / battleship match, but hub-created Pool matches
+     were created with no state (challengePool sent board:[] — RTDB prunes empty
+     arrays — and no state), so every status-only PATCH on such a match
+     (close / decline / accept / leave / cancel / change-game) was
+     denied with Permission denied and the match froze (HV9ARF, Holo
+     2026-11-29 19:48 "Can't close the room" — the decline PATCH could
+     never save, and Brian's accept failed the same way). poolPatch
+     carries a fresh-rack state (+ the board mirror) whenever the cached
+     record has none — the game's own pfChallenge shape, so the game
+     loads it exactly like a game-created match. Battleship gets the
+     same treatment with a shape-correct EMPTY state (the bsChallenge
+     shape minus the placed fleets — mode + turnUid + empty fleets /
+     shots; the game file reads state.fleets / state.shots only through
+     guarded fallbacks and bsApplyState() returns early without fleets,
+     so it is inert on a dead match) and NO board (the game file never
+     writes one). A strict no-op for every other game and for Pool /
+     Battleship matches that already have state: their PATCH bodies are
+     byte-identical to before, so a real table or fleet is never
+     overwritten with a fresh rack. */
+  function poolFreshState(m){
+    if(!m || m.game !== '8-ball-pool' || m.state || !m.aUid || !m.bUid) return null;
+    var gap = 12.5*2 + 0.6, apexX = 610, apexY = 230;
+    var order = [1,9,2,8,10,3,11,4,12,5,13,6,14,7,15];
+    var balls = [{n:0,x:220,y:230,pocketed:false}], idx = 0, col, row;
+    for(col=0;col<5;col++){ for(row=0;row<=col;row++){ balls.push({n:order[idx++],x:Math.round((apexX+col*gap*0.87)*10)/10,y:Math.round((apexY+(row-col/2)*gap)*10)/10,pocketed:false}); } }
+    var groups = {}; groups[m.aUid] = null; groups[m.bUid] = null;
+    return { balls:balls, groups:groups, ballInHand:false, cue:{x:220,y:230}, shots:{}, turnUid:(m.turn || m.xUid) };
+  }
+  function bsEmptyState(m){
+    if(!m || m.game !== 'battleship' || m.state) return null;
+    return { mode:'take-turns', turnUid:(m.turn || m.xUid), fleets:{}, shots:{} };
+  }
+  function poolPatch(base, m){
+    var st = poolFreshState(m);
+    if(st){ base.state = st; base.board = st.balls; return base; }
+    var bs = bsEmptyState(m);
+    if(bs) base.state = bs;
+    return base;
+  }
   function challengePool(uid, name, reuseCode, firstUidOrOpts, optsArg){
     /* CONSOLIDATION 2026-11-27 (POOL-H1H5 + ROOM-NAMES merge): the 4th argument is polymorphic — a string uid is the rematch firstUid (H4 passes the finished match's oUid); an object is the room-settings opts {roomName, turnTimerMin} (changeRoomGame passes its carry object). A 5th argument carries opts when the 4th is a firstUid. */
     var firstUid = (typeof firstUidOrOpts === 'string') ? firstUidOrOpts : undefined;
@@ -32600,13 +32994,17 @@ body.duel-music-on #rcBubble{bottom:64px}
                guest's first entry adopts it instead of making a second
                match (see the pool file). The room create above satisfies
                the match-create rule's room branch: room exists, no
-               matchId yet, host/guest match. The match carries no table
-               state — the accepter breaks first and the first shot syncs
-               the table (the pool file tolerates a missing state). */
+               matchId yet, host/guest match. The match DOES carry a
+               fresh-rack state now (see poolFreshState above) — live R3
+               .validate requires `state` on every 8-ball-pool match, and
+               a stateless record froze: decline/accept/close were all
+               denied. The accepter still breaks first; the first shot
+               syncs the table. */
             /* POOL-H1H5-2026-11-26 (H1 accepter-first + H4 rematch alternation): the first player is the challenged friend by default (they break first when they accept); a rematch passes the finished match's second player as firstUid. */
             var first = firstUid || uid;
             var second = (first === me) ? uid : me;
-            var match = { game:'8-ball-pool', aUid:me, bUid:uid, aName:myN, bName:String(name || friendName(uid)), xUid:first, oUid:second, board:[], turn:first, status:'waiting', winner:null, roomCode:code, lastMoveAt:0, lastMoveBy:'', lastMoveCell:-1, history:[], moves:0, createdAt:now, updatedAt:now };
+            var rackState = poolFreshState({ game:'8-ball-pool', aUid:me, bUid:uid, turn:first, xUid:first });
+            var match = { game:'8-ball-pool', aUid:me, bUid:uid, aName:myN, bName:String(name || friendName(uid)), xUid:first, oUid:second, board:rackState.balls, turn:first, status:'waiting', winner:null, roomCode:code, lastMoveAt:0, lastMoveBy:'', lastMoveCell:-1, history:[], moves:0, createdAt:now, updatedAt:now, state:rackState };
             /* Room-names build: the host's room name + turn timer ride on the match record too (same store both players read). */
             if(poolRoomName) match.name = poolRoomName;
             if(poolOpts.turnTimerMin && ROOM_TIMER_CHOICES.indexOf(poolOpts.turnTimerMin) !== -1) match.turnTimerMin = poolOpts.turnTimerMin;
@@ -32680,7 +33078,7 @@ body.duel-music-on #rcBubble{bottom:64px}
     function done(){
       entry.withdrawn = true; saveRegistry();
       myName().then(function(myN){
-        sendNotice(entry.guestUid, { type:'turn', title:'8-Ball Pool challenge withdrawn', body:myN + ' withdrew the 8-Ball Pool challenge.', link:'friends', fromName:myN, fromUid:me });
+        sendNotice(entry.guestUid, { type:'system', reportId:'room-event-v1', title:'8-Ball Pool challenge withdrawn', body:myN + ' withdrew the 8-Ball Pool challenge.', link:'friends', fromName:myN, fromUid:me });
       });
       toast('Invite cancelled — the space is free again.');
       if(window.holoTurn) window.holoTurn.refresh();
@@ -32690,47 +33088,67 @@ body.duel-music-on #rcBubble{bottom:64px}
        too: the pool file refuses entry to a declined match ("This
        invite was cancelled"). */
     if(mid){
-      api('PATCH', '/turnMatches/' + encodeURIComponent(mid), { status:'declined', updatedAt:Date.now() }).then(function(){ done(); });
+      api('PATCH', '/turnMatches/' + encodeURIComponent(mid), poolPatch({ status:'declined', updatedAt:Date.now() }, matchesCache()[mid])).then(function(){ done(); });
     } else { done(); }
   }
 
   /* ---------- accept / decline a pool match (hub side) ---------- */
-  function acceptMatch(mid){
+  function acceptMatch(mid, opts){
+    /* Fix A: the accept returns a promise resolving true when the match flips to playing (false when refused/guarded), so the game-start flow can await it before showing the frame. Callers that ignore the return value are unaffected.
+       State-carrying (close-room diagnosis, 2026-11-29): live R3 requires `state` on every 8-ball-pool match, so a status-only PATCH is DENIED on a match created without one (HV9ARF, Nov 26 — challengePool posts no state; only the game's shot PATCH carries it). The PATCH therefore carries state (+board), copied from the game's shot-PATCH pattern. The state comes from the caller's opts (the loaded game frame's serialize() — the true rack, read after the frame enters the match) else the cached match's own state/board when present. The hub never invents rack data: a fake rack would be applied by the game's pfApplyState and scramble the table. When no state is available from either source the PATCH omits it (today's behaviour — a stateless match still needs the admin repair or the R4 exemption for a tile Accept with no frame loaded).
+       D7 (accepter first): the accept also flips the turn to the stored first player (m.xUid — the accepter on a fresh challenge, the alternation pick on a rematch), mirroring the generic turn accept — Pool's acceptMatch was the one accept path D7 had not reached. Fallback is me (the accepter, per the guard) when xUid is missing. The carried state must say the same turn (state.turnUid) or the game's pfApplyState would gate the wrong player on the next read. The state is cloned before the turnUid is set, so the hub's match cache is never mutated. */
     var m = matchesCache()[mid]; var me = myUid();
-    if(!m || !me || m.status !== 'waiting' || m.bUid !== me) return;
+    if(!m || !me || m.status !== 'waiting' || m.bUid !== me) return Promise.resolve(false);
+    var _newTurn = m.xUid || me;
+    var _st = (opts && opts.state) || m.state || null;
+    var _bd = (opts && opts.board) || m.board || null;
+    if(_st && typeof _st === 'object'){ try { _st = JSON.parse(JSON.stringify(_st)); _st.turnUid = _newTurn; } catch(e){} }
     function go(){
-      api('PATCH', '/turnMatches/' + encodeURIComponent(mid), { status:'playing', updatedAt:Date.now() }).then(function(r){
-        if(r === null){ toast('That did not save — the new rules publish is still pending.'); return; }
+      var _patch = { status:'playing', turn:_newTurn, updatedAt:Date.now() };
+      if(_st) _patch.state = _st;
+      if(_bd) _patch.board = _bd;
+      return api('PATCH', '/turnMatches/' + encodeURIComponent(mid), _patch).then(function(r){
+        if(r === null){ toast('That did not save — the new rules publish is still pending.'); return false; }
         /* POOL-H1H5-2026-11-26 (H2 accept notices REMOVED 2026-11-27, Holo 00:23 "Take them out"): the accept notices ("Your break" / "accepted — their break first") are gone — the 19:25 turn-notice stop applies here too. The top-nav "Your turn" indicator tells each player when it is their turn. */
 /* ROOM-CHAT-2026-11-26 (Holo 19:25): automatic turn notices STOP — the top-nav "Your turn" indicator replaces them (the other player sees it on their own client when their matches poll). */
         try { if(window.holoRoomChat) window.holoRoomChat.updateTurnIndicator(); } catch(e){}
         if(window.holoTurn) window.holoTurn.refresh();
         renderRooms();
+        return true;
       });
     }
     /* A pool invite riding on a friend request stays PENDING until the
        two are friends — checked against the live room node, not just
        this device's registry. */
     if(m.roomCode){
-      api('GET', '/challengeRooms/' + encodeURIComponent(m.roomCode)).then(function(room){
-        if(room && room.pendingFriend && !isMutualFriend(m.aUid)){ toast('Accept the friend request first — your game opens once you are friends.'); return; }
-        go();
+      return api('GET', '/challengeRooms/' + encodeURIComponent(m.roomCode)).then(function(room){
+        if(room && room.pendingFriend && !isMutualFriend(m.aUid)){ toast('Accept the friend request first — your game opens once you are friends.'); return false; }
+        return go();
       });
-    } else go();
+    }
+    return go();
   }
   function declineMatch(mid){
+    /* Fix A (state-carrying): live R3 requires `state` on every 8-ball-pool match, so a status-only decline PATCH is DENIED on a match created without one. Carry the cached state (+board) when present — the decline has no game frame to read a rack from, so a stateless match declined from the tile still needs the admin repair or the R4 exemption. Returns a promise (true when the decline lands); fire-and-forget callers are unaffected. */
     var m = matchesCache()[mid]; var me = myUid();
-    if(!m || !me || m.status !== 'waiting') return;
-    api('PATCH', '/turnMatches/' + encodeURIComponent(mid), { status:'declined', updatedAt:Date.now() }).then(function(r){
-      if(r === null){ toast('That did not save — the new rules publish is still pending.'); return; }
+    if(!m || !me || m.status !== 'waiting') return Promise.resolve(false);
+    var _dpatch = { status:'declined', updatedAt:Date.now() };
+    if(m.state) _dpatch.state = m.state;
+    if(m.board) _dpatch.board = m.board;
+    return api('PATCH', '/turnMatches/' + encodeURIComponent(mid), _dpatch).then(function(r){
+      if(r === null){ toast('That did not save — the new rules publish is still pending.'); return false; }
       /* The room link dies with the match (the pool file refuses a
          declined match), and the Rooms tile drops to Withdrawn. */
       if(m.roomCode && registry[m.roomCode]){ registry[m.roomCode].withdrawn = true; saveRegistry(); }
       if(window.holoTurn) window.holoTurn.refresh();
       renderRooms();
+      return true;
     });
   }
 
+  function adoptPoolMatch(mid){ /* Fix A: point the rooms module at an already-known Pool match (restart resume) without opening the game — openGame stamps the flag separately, and calling openMatch here would recurse (openMatch → handIntoPool → holoOpenGame). */
+    try { currentPoolMid = mid || null; } catch(e){}
+  }
   /* ---------- MATCH-RESET-2026-11-24 ----------
      Reset a stuck multiplayer match: either player, from the match
      view or from Rooms. Ends it cleanly (status 'left'), frees both
@@ -32743,10 +33161,10 @@ body.duel-music-on #rcBubble{bottom:64px}
     if(!m){ toast('Match not loaded yet — try again in a moment.'); return; }
     if(m.status !== 'waiting' && m.status !== 'playing'){ toast('That match already ended — nothing to reset.'); return; }
     var opp = (m.aUid === me) ? { uid:m.bUid, name:m.bName } : { uid:m.aUid, name:m.aName };
-    api('PATCH', '/turnMatches/' + encodeURIComponent(mid), { status:'left', updatedAt:Date.now() }).then(function(r){
+    api('PATCH', '/turnMatches/' + encodeURIComponent(mid), poolPatch({ status:'left', updatedAt:Date.now() }, m)).then(function(r){
       if(r === null){ toast('Reset did not save — try again in a moment.'); return; }
       myName().then(function(myN){
-        sendNotice(opp.uid, { type:'turn', title:gameTitle(m.game) + ' match reset', body:myN + ' reset your ' + gameTitle(m.game) + ' match — it ended. Challenge again any time.', link:'game:' + m.game, fromName:myN, fromUid:me });
+        sendNotice(opp.uid, { type:'system', reportId:'room-event-v1', title:gameTitle(m.game) + ' match reset', body:myN + ' reset your ' + gameTitle(m.game) + ' match — it ended. Challenge again any time.', link:'game:' + m.game, fromName:myN, fromUid:me });
       });
       toast('Match reset — both players are free now.');
       if(window.holoTurn) window.holoTurn.refresh();
@@ -32896,11 +33314,11 @@ body.duel-music-on #rcBubble{bottom:64px}
        old match drops off the active list as 'declined' — it is never
        deleted, so the history stays. The room name + timer carry over
        to the new match. */
-    return api('PATCH', '/turnMatches/' + encodeURIComponent(mid), { status:'declined', updatedAt:Date.now() }).then(function(r){
+    return api('PATCH', '/turnMatches/' + encodeURIComponent(mid), poolPatch({ status:'declined', updatedAt:Date.now() }, m)).then(function(r){
       if(r === null){ toast('Changing the game needs one more Arcade update — the rules publish is still pending.'); return false; }
       try { if(m.roomCode && registry[m.roomCode]){ registry[m.roomCode].withdrawn = true; saveRegistry(); } } catch(e){}
       myName().then(function(myN){
-        sendNotice(opp.uid, { type:'turn', title:'Game changed to ' + gName, body:myN + ' changed your room to ' + gName + ' — the old challenge was replaced.', link:'friends', fromName:myN, fromUid:me });
+        sendNotice(opp.uid, { type:'system', reportId:'room-event-v1', title:'Game changed to ' + gName, body:myN + ' changed your room to ' + gName + ' — the old challenge was replaced.', link:'friends', fromName:myN, fromUid:me });
       });
       var carry = { roomName:(m.name || ''), turnTimerMin:roomTimerMin(m) };
       if(gameSlug === '8-ball-pool'){
@@ -32984,11 +33402,11 @@ body.duel-music-on #rcBubble{bottom:64px}
     if(m.status === 'waiting'){
       /* Waiting: decline it (either player may decline a waiting match),
          withdraw the Pool room so its tile drops, and tell the guest. */
-      return api('PATCH', '/turnMatches/' + encodeURIComponent(mid), { status:'declined', updatedAt:Date.now() }).then(function(r){
+      return api('PATCH', '/turnMatches/' + encodeURIComponent(mid), poolPatch({ status:'declined', updatedAt:Date.now() }, m)).then(function(r){
         if(r === null){ toast('Closing did not save — try again in a moment.'); return false; }
         try { if(m.roomCode && registry[m.roomCode]){ registry[m.roomCode].withdrawn = true; saveRegistry(); } } catch(e){}
         myName().then(function(myN){
-          sendNotice(opp.uid, { type:'turn', title:'Room closed', body:myN + ' closed your ' + gameTitle(m.game) + ' room before it started.', link:'friends', fromName:myN, fromUid:me });
+          sendNotice(opp.uid, { type:'system', reportId:'room-event-v1', title:'Room closed', body:myN + ' closed your ' + gameTitle(m.game) + ' room before it started.', link:'friends', fromName:myN, fromUid:me });
         });
         toast('Room closed.');
         if(window.holoTurn) window.holoTurn.refresh();
@@ -33002,11 +33420,11 @@ body.duel-music-on #rcBubble{bottom:64px}
        (no turn restriction on the playing→left clause), so a guest
        close lands too. If the PATCH is ever denied, the room stays
        open and the toast below says so. */
-    return api('PATCH', '/turnMatches/' + encodeURIComponent(mid), { status:'left', updatedAt:Date.now() }).then(function(r){
+    return api('PATCH', '/turnMatches/' + encodeURIComponent(mid), poolPatch({ status:'left', updatedAt:Date.now() }, m)).then(function(r){
       if(r === null){ toast('Closing did not save — try again in a moment.'); return false; }
       try { if(m.roomCode && registry[m.roomCode]){ registry[m.roomCode].ended = true; saveRegistry(); } } catch(e){}
       myName().then(function(myN){
-        sendNotice(opp.uid, { type:'turn', title:gameTitle(m.game) + ' room closed', body:myN + ' closed your ' + gameTitle(m.game) + ' room — the match ended.', link:'game:' + m.game, fromName:myN, fromUid:me });
+        sendNotice(opp.uid, { type:'system', reportId:'room-event-v1', title:gameTitle(m.game) + ' room closed', body:myN + ' closed your ' + gameTitle(m.game) + ' room — the match ended.', link:'game:' + m.game, fromName:myN, fromUid:me });
       });
       toast('Room closed — the match ended.');
       if(window.holoTurn) window.holoTurn.refresh();
@@ -33187,6 +33605,16 @@ body.duel-music-on #rcBubble{bottom:64px}
     if(!body) return;
     var mid = null;
     try { mid = (window.holoTurn && typeof window.holoTurn.openMatch === 'function') ? window.holoTurn.openMatch() : null; } catch(e){}
+    /* Fix A: Pool matches are never held by the turn module's openMatch() (handIntoPool tracks them in currentPoolMid), so the room bar never rendered for Pool. Fall back to the rooms module's current match — but only while the Pool pane is the visible one, so a Pool room never paints its bar over another game's view. */
+    if(!mid){
+      try {
+        var _pp = document.getElementById('pane-8-ball-pool');
+        if(_pp && !_pp.hidden && window.holoRooms && typeof window.holoRooms.currentMatch === 'function'){
+          var _pm2 = window.holoRooms.currentMatch();
+          if(_pm2){ var _pmr = matchesCache()[_pm2]; if(_pmr && _pmr.game === '8-ball-pool') mid = _pm2; }
+        }
+      } catch(e){}
+    }
     var m = mid ? matchesCache()[mid] : null;
     var me = myUid();
     var bar = document.getElementById('roomBar');
@@ -33274,7 +33702,12 @@ body.duel-music-on #rcBubble{bottom:64px}
     /* ROOM-CHAT-2026-11-26 (Holo 20:56): remember which match was handed in, so the side panels can show the room chat instead of How to play while a Pool match is open. A room code resolves through the registry's matchId; a solo open never calls handIntoPool, so the slot stays null and solo keeps the how-to. */
     try { currentPoolMid = (opts && opts.mid) || (opts && opts.room && registry[opts.room] ? registry[opts.room].matchId : null) || null; } catch(e){ currentPoolMid = null; }
     try { if(currentPoolMid) window.__spMatchOpenMid = currentPoolMid; } catch(e){} /* START-POPUP-FIX-2026-11-27: a Pool room opens by hash — stamp the match-open flag (when a match resolved) before navigating, so openGame does not close the match this open is for. */
-    try { location.hash = '#game/8-ball-pool'; } catch(e){}
+    /* Fix A: do NOT assign location.hash here — the assignment triggers the hub's popstate/deep-link path (openBySlug -> card click -> a second openGame with __holoDirectStart=true), which consumes the match-open flag before this hand-in's own holoOpenGame call runs; that second openGame then sees no flag and the restart adoption hijacks the open toward the newest Pool match (seen live in Chromium: a second Pool duel in another room stole the open, and the menu never showed). history.replaceState updates the URL without firing hashchange/popstate; the player-open observer pushStates the same hash when the game opens. */
+    try { history.replaceState(null, '', '#game/8-ball-pool'); } catch(e){}
+    /* Fix A: a room entry whose match does not exist yet (fresh room link — the game creates the match on entry) must not be hijacked by the restart adoption in openGame toward a different live duel. Stamp a one-shot marker that openGame consumes. */
+    try { window.__spPoolFreshRoom = (!currentPoolMid && opts && opts.room) ? opts.room : null; } catch(e){}
+    /* POOL-ROOM-OPEN-2026-11-29: the hash alone never opened the game (viewFromHash returns null for it; openBySlug runs only on popstate / page load) — that dead end is why every room tile booted solo AI. Open the game directly, the pattern gmFpOpenAfterChallenge already uses. The hand-in arming below still runs, so the frame gets the match (or the room, for a fresh link) on load. */
+    try { if(typeof window.holoOpenGame === 'function') window.holoOpenGame('8-ball-pool'); } catch(e){}
     poolHand.room = (opts && opts.room) || null;
     poolHand.mid = (opts && opts.mid) || null;
     poolHand.sent = false;
@@ -33317,6 +33750,8 @@ body.duel-music-on #rcBubble{bottom:64px}
     }
     /* HUB-ROOM-CHAT-FIX-2026-11-27: the room just changed — re-sync the floating chat button now (the player may already be open on Pool, so the open flow's panel render already ran with the old mid). */
     try { if(window.holoSidePanels && typeof window.holoSidePanels.syncFab === 'function') window.holoSidePanels.syncFab(); } catch(e){}
+    /* Fix A: the game just opened above — re-sync the room bar now so Close room / Room settings appear at once instead of waiting for the next match poll. */
+    try { syncRoomBar(); } catch(e){}
   }
   /* HUB-ROOM-CHAT-FIX-2026-11-27: the Pool game posts {type:'holo-pool-match', mid, oppName} when it creates/adopts a match from inside the iframe (challenge / room-join create / rematch-accept / room-link entry / open) — adopt the mid into currentPoolMid and re-sync the floating chat button, so the button points at the LIVE match instead of staying hidden or pointing at the old (won) match. Guarded to the open player: a post that lands after the player closed must not resurrect a stale mid for a later solo open (clearCurrentMatch on close already drops it; this is the second gate). The match the game just created is NOT in the hub's match cache yet (it lands there on the next loadMatches poll, ≤20s) — so fetch it now (holoTurn.refresh) and re-sync the button when it lands, or the label would say just "Chat" and the box would hit its 1.5s retry. The posted oppName covers the label in the meantime. */
   window.addEventListener('message', function(e){
@@ -33335,7 +33770,8 @@ body.duel-music-on #rcBubble{bottom:64px}
   function openMatch(mid){
     var m = matchesCache()[mid]; if(!m) return;
     if(m.game === '8-ball-pool'){
-      if(m.roomCode) handIntoPool({ room:m.roomCode });
+      /* Fix A: pass the mid alongside the room — handIntoPool resolves currentPoolMid from the registry for a room, and a stale/missing registry entry used to drop the match id entirely (the tile then opened with no duel). The mid wins in handIntoPool; the room still rides along for the room join. */
+      if(m.roomCode) handIntoPool({ room:m.roomCode, mid:mid });
       else handIntoPool({ mid:mid });
       return;
     }
@@ -33362,6 +33798,16 @@ body.duel-music-on #rcBubble{bottom:64px}
     if(m.game === 'cribbage' && window.holoTurn && window.holoTurn.handIntoCribbage){
       if(window.holoTurn.open) window.holoTurn.open(mid);
       window.holoTurn.handIntoCribbage({ mid:mid });
+      return;
+    }
+    /* MERGE-TIME GAP FIX (not in any of the six diffs — the RPS diff wired
+       bindOpen, Friends Your-turn, duel-continue and openRoomDirect, but not
+       the Rooms tile: openMatch fell through to a bare hash set, so an RPS
+       tile tap opened the RPS start menu instead of the duel. Same shape as
+       the MM / Battleship / Bowling / Cribbage branches above. No new marker. */
+    if(m.game === 'rock-paper-scissors' && window.holoTurn && window.holoTurn.handIntoRPS){
+      if(window.holoTurn.open) window.holoTurn.open(mid);
+      window.holoTurn.handIntoRPS({ mid:mid });
       return;
     }
     if(window.holoTurn && window.holoTurn.open) window.holoTurn.open(mid);
@@ -33426,7 +33872,8 @@ body.duel-music-on #rcBubble{bottom:64px}
     if(m.status === 'waiting' && m.aUid === me){
       h += '<button type="button" class="btn btn-dark" data-room-decline="' + esc(mid) + '">Cancel challenge</button>';
     }
-    if(m.status === 'playing'){
+    /* Fix A: a WAITING match needs the Open button too — it is the guest's only way into the room to accept it (before this, a waiting Pool match showed Accept/Decline but no way to open the table). The RPS/MM/Bowling match views already show Open for waiting as well as playing. The button is data-room-open, which the rooms module's document-level click delegation routes to openMatch → handIntoPool — which now opens the game directly. (No bindOpen branch: Pool never emits data-turn-open-game, so a branch there would be dead code.) */
+    if(m.status === 'playing' || m.status === 'waiting'){
       h += '<button type="button" class="btn btn-light" data-room-open="' + esc(mid) + '">Open in 8-Ball Pool</button>';
     }
     /* POOL-H1H5-2026-11-26 (H5 expired status): an expired match gets the endgame row too, so "challenge again any time" is actionable (Rematch). */
@@ -33487,8 +33934,9 @@ body.duel-music-on #rcBubble{bottom:64px}
     if(!n || n === 'Tester') n = fb || 'Tester';
     return n;
   }
-  function matchMine(m, me){
-    return !!m && ((m.status === 'playing' && m.turn === me) || (m.status === 'waiting' && m.bUid === me));
+  function matchMyTurn(m, me){
+    /* (F1) gold highlight + sort-first mean a real move is waiting. A challenge waiting on my accept is not my turn — its "Accept?" text comes from roomWaitingStatus/waitMe, without the gold. */
+    return !!m && m.status === 'playing' && m.turn === me;
   }
   function matchOpp(m, me){
     /* 1v1: the opponent is the other player. A future group match (neither side is me) returns uid '' — the grouper keys it separately. */
@@ -33507,7 +33955,7 @@ body.duel-music-on #rcBubble{bottom:64px}
   }
   function matchTileHtml(mid, m, me){
     var o = matchOpp(m, me);
-    var mine = matchMine(m, me);
+    var mine = matchMyTurn(m, me);
     var status = roomWaitingStatus(m, me, mine, o);
     /* CONSOLIDATION 2026-11-27 (grouped Rooms + room-names composition rule): the tile title comes from roomDisplayName() — a renamed room shows its custom name, with roomSubName() ("Game vs Opponent") as the sub-line; an unrenamed room shows "Game vs Opponent" exactly as before. */
     var h = '<div class="nextmove-tile-wrap"><button type="button" class="nextmove-tile' + (mine ? ' your-turn' : '') + '" role="listitem" data-room-open="' + esc(mid) + '"><b>' + esc(roomDisplayName(m, me)) + '</b>' + (roomSubName(m, me) ? '<span class="nextmove-game">' + esc(roomSubName(m, me)) + '</span>' : '') + '<span class="nextmove-status' + (mine ? ' mine' : '') + '">' + status + '</span><span class="nextmove-play">▶ Open room</span></button>';
@@ -33554,7 +34002,7 @@ body.duel-music-on #rcBubble{bottom:64px}
         if(m.bUid === me) g.waitMe = true;
         else if(m.aUid === me) g.waitThem = true;
       }
-      addTile(g, m.game || 'tic-tac-toe', matchTileHtml(mid, m, me), matchMine(m, me), m.updatedAt || 0);
+      addTile(g, m.game || 'tic-tac-toe', matchTileHtml(mid, m, me), matchMyTurn(m, me), m.updatedAt || 0);
     });
     Object.keys(registry).forEach(function(code){
       var e = registry[code];
@@ -33849,7 +34297,7 @@ body.duel-music-on #rcBubble{bottom:64px}
 
   window.holoRooms = {
     challengePool:challengePool, joinRoom:joinRoom, openMatch:openMatch, resetMatch:resetMatch,
-    acceptMatch:acceptMatch, declineMatch:declineMatch, cancelRoom:cancelRoom,
+    acceptMatch:acceptMatch, declineMatch:declineMatch, cancelRoom:cancelRoom, adoptPoolMatch:adoptPoolMatch,
     currentMatch:function(){ return currentPoolMid; }, match:function(mid){ return matchesCache()[mid] || null; }, matchName:function(mid){ return poolMatchNames[mid] || null; }, clearCurrentMatch:function(){ currentPoolMid = null; poolHand.room = null; poolHand.mid = null; poolHand.sent = false; /* HUB-ROOM-CHAT-FIX-2026-11-27: the room is gone — re-sync the floating chat button (it hides when there is no open room). */ try { if(window.holoSidePanels && typeof window.holoSidePanels.syncFab === 'function') window.holoSidePanels.syncFab(); } catch(e){} },
     poolMatchHtml:poolMatchHtml, isStuck:isStuck, roomPendingFriend:roomPendingFriend,
     renderRooms:renderRooms, refresh:refreshRooms, roomLink:roomLink,
@@ -33885,16 +34333,27 @@ body.duel-music-on #rcBubble{bottom:64px}
 #turnIndicatorBtn:hover,#spTurnBtn:hover{background:#171040;color:#fff}
 #turnIndicatorBtn[hidden],#spTurnBtn[hidden]{display:none!important}
 .nav-line-btns #turnIndicatorBtn{order:7}
+/* (F1) the accepts' own spot: same pill shape as "Your turn", blue instead of gold, so the two counts can never be confused. */
+#acceptIndicatorBtn,#spAcceptBtn{display:inline-flex;align-items:center;gap:8px;padding:3px 14px 3px 3px;min-height:42px;background:#0a0620;border:2px solid #7dd3fc!important;border-radius:999px;color:#7dd3fc;font-weight:700;box-shadow:0 0 10px rgba(125,211,252,.35)}
+#acceptIndicatorBtn:hover,#spAcceptBtn:hover{background:#171040;color:#fff}
+#acceptIndicatorBtn[hidden],#spAcceptBtn[hidden]{display:none!important}
+.nav-line-btns #acceptIndicatorBtn{order:8}
+#acceptBadge,#spAcceptBadge{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:34px;height:34px;min-width:34px;padding:0;border-radius:50%;background:#7dd3fc;color:#0a0620;font-size:16px;font-weight:800;line-height:1;text-align:center;box-shadow:0 0 8px rgba(125,211,252,.55)}
+#acceptBadge[hidden],#spAcceptBadge[hidden]{display:none!important}
 #turnBadge,#spTurnBadge{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:34px;height:34px;min-width:34px;padding:0;border-radius:50%;background:#ffd43b;color:#0a0620;font-size:16px;font-weight:800;line-height:1;text-align:center;box-shadow:0 0 8px rgba(255,212,59,.55)}
 #turnBadge[hidden],#spTurnBadge[hidden]{display:none!important}
 .ti-label{white-space:nowrap}
 .sp-section[data-sp="yourturn"]{text-align:center}
 .sp-section[data-sp="yourturn"][hidden]{display:none!important}
 body.in-game #turnIndicatorBtn,body.in-game #spTurnBtn{min-height:34px;padding:2px 10px 2px 2px;gap:6px}
+body.in-game #acceptIndicatorBtn,body.in-game #spAcceptBtn{min-height:34px;padding:2px 10px 2px 2px;gap:6px}
 body.in-game #turnBadge,body.in-game #spTurnBadge{width:28px;height:28px;min-width:28px;font-size:13px}
+body.in-game #acceptBadge,body.in-game #spAcceptBadge{width:28px;height:28px;min-width:28px;font-size:13px}
 @media (max-width:640px){
   #turnIndicatorBtn,#spTurnBtn{min-height:36px;padding:2px 10px 2px 2px;gap:6px}
   #turnBadge,#spTurnBadge{width:28px;height:28px;min-width:28px;font-size:13px}
+  #acceptIndicatorBtn,#spAcceptBtn{min-height:36px;padding:2px 10px 2px 2px;gap:6px}
+  #acceptBadge,#spAcceptBadge{width:28px;height:28px;min-width:28px;font-size:13px}
   .ti-label{font-size:12px}
 }
 /* ROOM-CHAT-POPUP-2026-11-27: floating Chat button (desktop, room games only) — fixed bottom-left, above the player (z 60) and the top nav (z 69) so it is always tappable, below the chat dock (z 12500). Rides up above the duel-music mini player when it is showing (same as the chat dock). Hidden on phone (the bubble opens the sheet there). */
@@ -34190,7 +34649,18 @@ body.rc-dock-on #notifyPopups{bottom:448px}
       var m = ms[mid]; if(!m) return;
       if(isMuted(mid)) return;
       if(m.status === 'playing' && m.turn === me) n++;
-      else if(m.status === 'waiting' && m.bUid === me) n++;
+    });
+    return n;
+  }
+  /* YOUR-TURN-FALSE-POSITIVE-2026-11-29 (F1, Holo 19:19 "Accepts get their own spot"): challenges waiting on MY accept are counted here, separately — never inside turnActionCount again. Same muted rule, same matches source, so the two counts always add up to the old number. */
+  function acceptActionCount(){
+    var me = myUid(); if(!me) return 0;
+    var ms = (window.holoTurn && typeof window.holoTurn.matches === 'function') ? window.holoTurn.matches() : {};
+    var n = 0;
+    Object.keys(ms).forEach(function(mid){
+      var m = ms[mid]; if(!m) return;
+      if(isMuted(mid)) return;
+      if(m.status === 'waiting' && m.bUid === me) n++;
     });
     return n;
   }
@@ -34198,10 +34668,19 @@ body.rc-dock-on #notifyPopups{bottom:448px}
     var btn = document.getElementById('turnIndicatorBtn');
     if(!btn) return;
     var n = turnActionCount();
+    var a = acceptActionCount();
     var badge = document.getElementById('turnBadge');
     if(badge){ badge.textContent = String(n); badge.hidden = n <= 0; }
     btn.hidden = n <= 0;
     btn.setAttribute('aria-label', n > 0 ? ('Your turn in ' + n + (n === 1 ? ' game' : ' games') + ' — open Rooms') : 'Your turn');
+    /* (F1) the Accept button is the accepts' own spot — same destination (Rooms), its own count, its own colour. It hides exactly like the Your-turn button. */
+    var abtn = document.getElementById('acceptIndicatorBtn');
+    if(abtn){
+      var abg = document.getElementById('acceptBadge');
+      if(abg){ abg.textContent = String(a); abg.hidden = a <= 0; }
+      abtn.hidden = a <= 0;
+      abtn.setAttribute('aria-label', a > 0 ? (a + (a === 1 ? ' challenge' : ' challenges') + ' waiting for your accept — open Rooms') : 'Accept');
+    }
     /* SIDEBAR-YOUR-TURN-2026-11-27: the sidebar "Your turn" button mirrors the nav button (same count, same hide-when-zero rule). The section hides with it, so an empty box never shows. */
     try {
       var sb = document.getElementById('spTurnBtn');
@@ -34210,8 +34689,15 @@ body.rc-dock-on #notifyPopups{bottom:448px}
         if(sbg){ sbg.textContent = String(n); sbg.hidden = n <= 0; }
         sb.hidden = n <= 0;
         sb.setAttribute('aria-label', n > 0 ? ('Your turn in ' + n + (n === 1 ? ' game' : ' games') + ' — open Rooms') : 'Your turn');
+        var sab = document.getElementById('spAcceptBtn');
+        if(sab){
+          var sabg = document.getElementById('spAcceptBadge');
+          if(sabg){ sabg.textContent = String(a); sabg.hidden = a <= 0; }
+          sab.hidden = a <= 0;
+          sab.setAttribute('aria-label', a > 0 ? (a + (a === 1 ? ' challenge' : ' challenges') + ' waiting for your accept — open Rooms') : 'Accept');
+        }
         var ssec = sb.closest ? sb.closest('[data-sp="yourturn"]') : null;
-        if(ssec) ssec.hidden = n <= 0;
+        if(ssec) ssec.hidden = n <= 0 && a <= 0;
       }
     } catch(e){}
   }
@@ -34290,6 +34776,18 @@ body.rc-dock-on #notifyPopups{bottom:448px}
       var bell = document.getElementById('inboxBellBtn');
       if(bell && bell.nextSibling) line.insertBefore(btn, bell.nextSibling);
       else line.appendChild(btn);
+    }
+    /* (F1) the accepts' own spot: a second pill beside "Your turn", same destination. Created with the turn button so the two are always adjacent. */
+    var abtn = document.getElementById('acceptIndicatorBtn');
+    if(!abtn){
+      abtn = document.createElement('button');
+      abtn.type = 'button'; abtn.id = 'acceptIndicatorBtn'; abtn.className = 'nav-actbtn';
+      abtn.setAttribute('aria-label', 'Accept'); abtn.title = 'Accept — open Rooms';
+      abtn.innerHTML = '<span id="acceptBadge" hidden>0</span><span class="ti-label">Accept?</span>';
+      abtn.hidden = true;
+      abtn.addEventListener('click', function(){ try { if(window.holoShowView) window.holoShowView('rooms'); } catch(e){} });
+      if(btn && btn.nextSibling) line.insertBefore(abtn, btn.nextSibling);
+      else line.appendChild(abtn);
     }
     return btn;
   }
@@ -35133,7 +35631,7 @@ body.rc-dock-on #notifyPopups{bottom:448px}
     barVisible:barVisible,
     openSheet:openSheet, closeSheet:closeSheet, closeAll:closeAllBoxes,
     updateTurnIndicator:updateTurnIndicator, refreshChatBadges:refreshChatBadges,
-    turnActionCount:turnActionCount, isMuted:isMuted,
+    turnActionCount:turnActionCount, acceptActionCount:acceptActionCount, isMuted:isMuted,
     showTurnBadge:showTurnBadge, clearTurnBadge:clearTurnBadge, syncTurnBadges:syncTurnBadges,
     isOpen:function(mid){ var b = boxes[mid]; return !!(b && !b.minimized); },
     unreadCount:function(){ return totalUnread(); },
@@ -35213,6 +35711,7 @@ body.rc-dock-on #notifyPopups{bottom:448px}
     try { var rd = document.getElementById('inboxRead'); if(!rd || rd.hidden) return false; var s = rd.querySelector('.read-subj'); return !!(s && s.textContent === (n.title || '')); } catch(e){ return false; }
   }
   function isHqType(n){
+    if(n.reportId === 'duel-result-v1' || n.reportId === 'room-event-v1') return false; /* (F2) result + room-event notices arrive as 'system' so they land in the Inbox — but they must never pop, not even as "HQ calling". */
     if(n.type === 'announcement' || n.type === 'review-fixed' || n.type === 'support-reply') return true;
     if(n.type === 'system'){
       if(n.reportId === 'device-questionnaire-v1') return false; /* questionnaire chips live in the Inbox reading view, not a pop-up */
@@ -35425,6 +35924,8 @@ body.rc-dock-on #notifyPopups{bottom:448px}
              looking at that exact match. The auto-accept rematch-start notice is also type 'turn', so it
              pops too — the new first player needs to know a match started. */
           var tmid = matchIdOf(n.link);
+          /* (F2 bridge) Pool's result notice ("8-Ball Pool result") and Cribbage's leave notice ("Cribbage duel ended") are still type 'turn' until their game files re-type them to 'system' — a finished game must never pop as "Your turn". Exact-title match, fail-open: if either file changes the title, the pop returns (today's behaviour) until the re-type lands. Remove this when both re-types land. */
+          if(n.title === '8-Ball Pool result' || n.title === 'Cribbage duel ended') return;
           if(isViewingMatch(tmid)) return;
           if(isInGameWithMatch(tmid)){
             /* Pool session fixes: already inside this game — no "Your turn" pop-up. A chime + a yellow number badge on the minimized chat instead. */
