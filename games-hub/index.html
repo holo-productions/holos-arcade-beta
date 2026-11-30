@@ -24024,10 +24024,17 @@ function renderTesterAuth(){
         list = pending.slice(0, left);
       }
       var sent = 0;
+      /* Flusher id-fix helpers (2026-11-30): normalized-text + timestamp/game match for an id-less queued record. */
+      function fbNormTxt(v){ return String(v == null ? '' : v).toLowerCase().replace(/\s+/g, ' ').trim(); }
+      function fbSameQueued(x, r){ if(String(x.game || '') !== String(r.game || '')) return false; if(fbNormTxt(x.text || x.comment) !== fbNormTxt(r.text || r.comment)) return false; if(r.timestamp == null) return true; return String(x.timestamp) === String(r.timestamp); }
       var chain = Promise.resolve();
       list.forEach(function(r){
         chain = chain.then(function(){
-          if(!r.id) r.id = String(r.timestamp || new Date().toISOString()) + '-' + Math.random().toString(36).slice(2,9);
+          if(!r.id){
+            r.id = String(r.timestamp || new Date().toISOString()) + '-' + Math.random().toString(36).slice(2,9);
+            /* FEEDBACK-FLUSHER-ID-FIX-2026-11-30 (Option A): persist the assigned id back to localStorage BEFORE posting, so the success-marking below (x.id === r.id) can match the stored record. Without this the stored record stays id-less, is never marked fbSent, and the 8s poller re-posts it forever. Fresh re-read preserves any record queued concurrently. */
+            try { var curA = loadFeedback(); for(var iA = 0; iA < curA.length; iA++){ var xA = curA[iA]; if(!xA.id && !xA.fbSent && fbSameQueued(xA, r)){ xA.id = r.id; break; } } localStorage.setItem(FB_KEY, JSON.stringify(curA)); } catch(e){}
+          }
           var payload = sanitizePayload(r);
           if(auth.anon){
             payload.anon = true;
@@ -24042,7 +24049,9 @@ function renderTesterAuth(){
               if(!auth.anon && window.holoInbox && window.holoInbox.notifySelf){ try { window.holoInbox.notifySelf('system', 'Report received', 'Thanks, agent — we got your report and will look into it. Watch this inbox for updates.'); } catch(e){} }
               if(auth.anon) anonDayBump();
               var cur = loadFeedback();
-              cur.forEach(function(x){ if(x.id === r.id){ x.fbSent = true; if(auth.anon) x.fbAnon = true; if(data && data.name) x.fbKey = data.name; if(x.screenshot){ delete x.screenshot; x.screenshotSent = true; } } }); /* FB-SCREENSHOT-2026-11-23 */
+              var matchedById = false;
+              cur.forEach(function(x){ if(x.id === r.id){ matchedById = true; x.fbSent = true; if(auth.anon) x.fbAnon = true; if(data && data.name) x.fbKey = data.name; if(x.screenshot){ delete x.screenshot; x.screenshotSent = true; } } }); /* FB-SCREENSHOT-2026-11-23 */
+              if(!matchedById){ cur.forEach(function(x){ if(!x.id && !x.fbSent && fbSameQueued(x, r)){ x.fbSent = true; if(auth.anon) x.fbAnon = true; if(data && data.name) x.fbKey = data.name; if(x.screenshot){ delete x.screenshot; x.screenshotSent = true; } } }); } /* Flusher id-fix fallback (Option B, 2026-11-30): an id-less record already queued on a device is marked sent by timestamp + game + normalized text when no id matched. */
               try { localStorage.setItem(FB_KEY, JSON.stringify(cur)); } catch(e){}
             }).catch(function(){ /* stays queued, retried by poller */ });
         });
