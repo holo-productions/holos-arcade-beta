@@ -32789,7 +32789,6 @@ body.duel-music-on #rcBubble{bottom:64px}
   var roomTimerIv = null;
   var openSettingsMid = null;
   var settingsOpen = {};
-  var closeArmed = {};
   function cleanRoomName(s){
     var t = String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f]/g, '').trim();
     t = t.replace(/https?:\/\/\S+/gi, '').replace(/www\.\S+/gi, '').trim();
@@ -32918,18 +32917,69 @@ body.duel-music-on #rcBubble{bottom:64px}
       return true;
     });
   }
-  /* HUB-CLOSE-ROOM-BOTH-SIDES-2026-11-28 (Holo 2026-11-28 13:32 "Both sides"): closeRoom is open to BOTH players — the old host-only closeRoomHost is gone. Waiting: either player may decline (rules: waiting→declined has no uid restriction). Playing: either player may set status 'left' (R3: the playing→left clause has no turn restriction — the old comment claiming the 'left' write only lands on the host's turn predates R3). Same tap-twice confirm, same notice to the other player, same "ends it for both players" behavior. Rules are NOT changed here. */
+  /* HUB-CLOSE-ROOM-BOTH-SIDES-2026-11-28 (Holo 2026-11-28 13:32 "Both sides"): closeRoom is open to BOTH players — the old host-only closeRoomHost is gone. Waiting: either player may decline (rules: waiting→declined has no uid restriction). Playing: either player may set status 'left' (R3: the playing→left clause has no turn restriction — the old comment claiming the 'left' write only lands on the host's turn predates R3). Same pop-up confirm, same notice to the other player, same "ends it for both players" behavior. Rules are NOT changed here. */
+  /* CLOSE-ROOM-CONFIRM-2026-11-29: the confirm pop-up. It lives in this IIFE — the age18 openModal() is inside another IIFE and is not on window, so closeRoom cannot call it. Same card as that modal (dark navy, violet border, .pop-x) and the same button pair as the PIN prompt (danger Confirm + Cancel). One overlay for the whole hub: it opens from either Close room button (settings panel + room page / #roomBar, host + guest) and re-opening it for another match just replaces the text. Confirm closes the pop-up first, then runs doCloseRoom — the room is never ended by a stray tap: X, Cancel and a backdrop tap all leave the room open. Cancel is focused on open, so a stray Enter cannot confirm. No Escape handler, matching the age18 modal — the hub's global Escape handling stays untouched. */
+  var closeRoomPendingMid = null;
+  function ensureCloseRoomModal(){
+    var ov = document.getElementById('closeRoomOverlay');
+    if(ov) return ov;
+    ov = document.createElement('div');
+    ov.id = 'closeRoomOverlay';
+    ov.hidden = true;
+    ov.setAttribute('role', 'dialog');
+    ov.setAttribute('aria-modal', 'true');
+    ov.setAttribute('aria-labelledby', 'crcTitle');
+    ov.innerHTML = '<div class="crc-card">' +
+      '<button class="pop-x" id="crcCloseX" type="button" aria-label="Close">\u00D7</button>' +
+      '<h3 class="crc-title" id="crcTitle">Close room?</h3>' +
+      '<p class="crc-body" id="crcBody"></p>' +
+      '<div class="crc-actions">' +
+      '<button type="button" class="btn btn-dark" id="crcConfirm">Close room</button>' +
+      '<button type="button" class="btn btn-light" id="crcCancel">Cancel</button>' +
+      '</div></div>';
+    document.body.appendChild(ov);
+    ov.addEventListener('click', function(ev){ if(ev.target === ov) closeCloseRoomModal(); });
+    document.getElementById('crcCloseX').addEventListener('click', closeCloseRoomModal);
+    document.getElementById('crcCancel').addEventListener('click', closeCloseRoomModal);
+    document.getElementById('crcConfirm').addEventListener('click', function(){
+      var mid = closeRoomPendingMid;
+      closeCloseRoomModal();
+      if(mid) doCloseRoom(mid);
+    });
+    return ov;
+  }
+  function closeCloseRoomModal(){
+    var ov = document.getElementById('closeRoomOverlay');
+    if(ov) ov.hidden = true;
+    closeRoomPendingMid = null;
+  }
+  function openCloseRoomModal(mid, m, me){
+    var ov = ensureCloseRoomModal();
+    var opp = (m.aUid === me) ? m.bName : m.aName;
+    var oppName = (opp && String(opp).trim()) ? String(opp).trim() : 'your friend';
+    var g = gameTitle(m.game);
+    var body = document.getElementById('crcBody');
+    if(m.status === 'waiting'){
+      body.innerHTML = 'Close the <b>' + esc(g) + '</b> room with <b>' + esc(oppName) + '</b> before it starts? The challenge is declined and ' + esc(oppName) + ' will be told the room is closed.';
+    } else {
+      body.innerHTML = 'End the <b>' + esc(g) + '</b> match with <b>' + esc(oppName) + '</b> for both players? ' + esc(oppName) + ' will be told the room is closed.';
+    }
+    closeRoomPendingMid = mid;
+    ov.hidden = false;
+    var cancel = document.getElementById('crcCancel');
+    if(cancel) cancel.focus();
+  }
   function closeRoom(mid){
     var me = myUid(); if(!me) return Promise.resolve(false);
     var m = matchesCache()[mid]; if(!m || (m.aUid !== me && m.bUid !== me)) return Promise.resolve(false);
     if(m.status !== 'waiting' && m.status !== 'playing'){ toast('That match already ended — nothing to close.'); return Promise.resolve(false); }
-    if(!closeArmed[mid]){
-      closeArmed[mid] = true;
-      toast('Tap Close room again to end it for both players.');
-      setTimeout(function(){ closeArmed[mid] = false; }, 8000);
-      return Promise.resolve(false);
-    }
-    closeArmed[mid] = false;
+    openCloseRoomModal(mid, m, me);
+    return Promise.resolve(false);
+  }
+  function doCloseRoom(mid){
+    var me = myUid(); if(!me) return Promise.resolve(false);
+    var m = matchesCache()[mid]; if(!m || (m.aUid !== me && m.bUid !== me)) return Promise.resolve(false);
+    if(m.status !== 'waiting' && m.status !== 'playing'){ toast('That match already ended — nothing to close.'); return Promise.resolve(false); }
     var opp = (m.aUid === me) ? { uid:m.bUid, name:m.bName } : { uid:m.aUid, name:m.aName };
     if(m.status === 'waiting'){
       /* Waiting: decline it (either player may decline a waiting match),
@@ -33010,7 +33060,7 @@ body.duel-music-on #rcBubble{bottom:64px}
       '<div class="rs-row"><button type="button" class="btn btn-light" data-rs-save-timer="' + esc(mid) + '">Save timer</button>' +
       '<p class="rs-note">How long a player has for their turn. Default off — the timer only counts down; it never sends a message.</p></div>' +
       '<div class="rs-row"><button type="button" class="btn btn-dark rs-danger" data-rs-close="' + esc(mid) + '">Close room</button>' +
-      '<p class="rs-note">Ends the match for both players. Tap twice to confirm.</p></div>' +
+      '<p class="rs-note">Ends the match for both players. You will be asked to confirm.</p></div>' +
       '</div>';
     return h;
   }
@@ -33920,6 +33970,14 @@ body.rc-dock-on #notifyPopups{bottom:448px}
 .room-settings .rs-timer{color:#ffd43b;font-size:13.5px;font-weight:700;margin:0}
 .room-settings .rs-danger{border-color:#ff2e9a}
 .room-settings .rs-prompt{border:2px solid #ffd43b;border-radius:10px;background:#2a1e4d;padding:8px;display:flex;flex-direction:column;gap:6px}
+/* Close-room confirm pop-up (Holo 2026-11-29 19:26): the tap-twice arm is gone — Close room opens this pop-up instead. Same card as the hub's other modals (#fbOverlay/.fb-card + the age18 modal): fixed dim overlay, dark navy card, violet border, pink Confirm. z-index 300 sits above #player (z-60) and #fbOverlay (z-120), same as the age18 overlay. */
+#closeRoomOverlay{position:fixed;inset:0;z-index:300;background:rgba(6,3,20,.78);display:flex;align-items:center;justify-content:center;padding:18px}
+#closeRoomOverlay[hidden]{display:none!important}
+#closeRoomOverlay .crc-card{position:relative;max-width:460px;width:100%;padding:22px 18px;text-align:center;color:#f4f1ff;background:#0a0620;border:2px solid rgba(139,92,255,.6);border-radius:16px;box-shadow:0 10px 30px rgba(0,0,0,.45),0 0 18px rgba(139,92,255,.18)}
+#closeRoomOverlay .crc-title{font-family:var(--pixel);font-size:13px;line-height:1.7;color:#fff;margin:0 0 10px}
+#closeRoomOverlay .crc-body{font-size:14.5px;line-height:1.55;margin:0 0 16px;color:#e9e4ff}
+#closeRoomOverlay .crc-body b{color:#fff}
+#closeRoomOverlay .crc-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
 .nextmove-game{display:block;font-size:12px;color:#cfc8ff}
 </style>
 <script>
