@@ -744,7 +744,6 @@ a{color:var(--ha-cyan)}
               <div class="bw-duel-line"><strong id="bwDuelVs">👥 Duel</strong><span class="bw-duel-turn" id="bwDuelTurn"></span></div>
               <div class="bw-target" id="bwTarget" style="display:none"></div>
               <div class="bw-duel-actions" id="bwDuelActions">
-                <button class="btn small" id="bwNudgeBtn" type="button">🔔 Nudge</button>
                 <button class="btn small" id="bwLeaveBtn" type="button">🚪 Leave duel</button>
               </div>
             </div>
@@ -2030,7 +2029,6 @@ a{color:var(--ha-cyan)}
       var BW_POLL_MS = 4000;
       var BW_GAME = "bowling";
       var BW_LS_MATCH = "bowling.duel.match";
-      var BW_LS_NUDGE = "bowling.duel.nudge.";
       var bwMatch = null, bwMid = null, bwMatchList = {};
       var bwPollTimer = null, bwSeenMoves = 0, bwSeenUpdated = 0;
       var bwPublishing = false, bwBusy = false, bwReplayActive = false;
@@ -2082,9 +2080,18 @@ a{color:var(--ha-cyan)}
           bwMyNameCache = n; return n;
         });
       }
+      /* NUDGE-ROOM-BUTTON-2026-11-29: every match-referring notice carries the room link —
+         game:bowling?match=<mid> — so the Inbox "Go to room" button lands in
+         the duel, not solo. Callers pass link for their match; the bare
+         "game:bowling" default below is only for a notice with no room
+         (the "Bowling duel ended" notice — the match is over, there is no
+         room to go to). The per-frame "Your turn" notice and bwNudge are
+         gone (BOWLING-NUDGE-GATE-2026-11-29) and stay gone. */
       function bwNotice(uid, n) {
         if (!uid) return Promise.resolve(null);
-        return bwApi("POST", "/users/" + encodeURIComponent(uid) + "/notifications", { type: n.type, title: n.title, body: n.body, link: n.link || "game:bowling", fromName: n.fromName || "", fromUid: n.fromUid || "", createdAt: Date.now(), read: false });
+        var body = { type: n.type, title: n.title, body: n.body, link: n.link || "game:bowling", fromName: n.fromName || "", fromUid: n.fromUid || "", createdAt: Date.now(), read: false };
+        if (n.reportId) body.reportId = String(n.reportId).slice(0, 80);
+        return bwApi("POST", "/users/" + encodeURIComponent(uid) + "/notifications", body);
       }
       function bwOtherUid(m, me) { return m.aUid === me ? m.bUid : m.aUid; }
       function bwRefreshLiveName(uid) {
@@ -2254,13 +2261,9 @@ a{color:var(--ha-cyan)}
               var myTotal = currentScore(myRolls);
               bwShowDuelEnd(myTotal, myTotal === 300);
               bwMyName().then(function (myN) {
-                bwNotice(bwOtherUid(bwMatch, me), { type: "turn", title: "Bowling duel result", body: (end.winner === me ? myN : bwOtherName(bwMatch, me)) + " won the Bowling duel.", fromName: myN, fromUid: me });
+                bwNotice(bwOtherUid(bwMatch, me), { type: "system", reportId: "duel-result-v1", title: "Bowling duel result", body: (end.winner === me ? myN : bwOtherName(bwMatch, me)) + " won the Bowling duel.", link: "game:bowling?match=" + bwMid, fromName: myN, fromUid: me });
               });
-            } else if (pass) {
-              bwMyName().then(function (myN) {
-                bwNotice(bwOtherUid(bwMatch, me), { type: "turn", title: "Your turn in Bowling", body: "Your turn in Bowling vs " + myN + " — " + myN + " bowled frame " + info.frame + " at " + bwTimeShort(now) + ".", fromName: myN, fromUid: me });
-              });
-            }
+            } /* (no-more-turn-dms) the per-frame "Your turn in Bowling" DM is gone — the top-nav indicator + Rooms are the signal. The turn still passes (patch.turn above); only the DM is removed. */
             bwRenderDuelCards(); updateControls();
             return true;
           });
@@ -2334,8 +2337,6 @@ a{color:var(--ha-cyan)}
             tgt.textContent = "🎯 You’re setting the score — " + oppName + " bowls after you";
           }
         } else { tgt.style.display = "none"; }
-        var nb = $("bwNudgeBtn");
-        if (nb) nb.style.display = (bwMatch.status === "playing" && !bwIsMyTurn()) ? "" : "none";
       }
       function bwShowDuelEnd(final, isPerfect) {
         if (!bwMatch) return;
@@ -2523,7 +2524,7 @@ a{color:var(--ha-cyan)}
         updateControls();
       }
 
-      /* ---------- challenge (rematch-only in v1) / rematch / leave / nudge ---------- */
+      /* ---------- challenge (rematch-only in v1) / rematch / leave ---------- */
       function bwChallenge(uid, name, firstUid, mode, diff, timer) {
         /* BOWLING-MULTIPLAYER-2026-11-27: rematch-only in v1 (fresh duels
            are created by the hub). The rematch keeps the finished
@@ -2548,7 +2549,7 @@ a{color:var(--ha-cyan)}
             var mid = r.name;
             bwApi("PUT", "/users/" + encodeURIComponent(me) + "/turnMatches/" + encodeURIComponent(mid), true);
             bwApi("PUT", "/users/" + encodeURIComponent(uid) + "/turnMatches/" + encodeURIComponent(mid), true);
-            bwNotice(uid, { type: "turn-invite", title: "Bowling rematch!", body: myN + " challenged you to a Bowling rematch.", fromName: myN, fromUid: me });
+            bwNotice(uid, { type: "turn-invite", title: "Bowling rematch!", body: myN + " challenged you to a Bowling rematch.", link: "game:bowling?match=" + mid, fromName: myN, fromUid: me });
             bwStopPoll(); bwMatch = null; bwMid = null;
             bwJoinMatch(mid).then(function (ok) {
               if (ok) setMsg("Rematch sent to " + bwEsc(name || "your friend") + "! " + (first === me ? "You bowl first when they accept." : "They bowl first when they accept."));
@@ -2596,7 +2597,7 @@ a{color:var(--ha-cyan)}
           if (r === null) { setMsg("⚠️ That did not save — the new rules publish is still pending. Try again in a moment."); return false; }
           var opp = bwOtherUid(m, me);
           bwMyName().then(function (myN) {
-            bwNotice(opp, { type: "turn", title: "Bowling duel ended", body: myN + " left your Bowling duel.", fromName: myN, fromUid: me });
+            bwNotice(opp, { type: "system", reportId: "room-event-v1", title: "Bowling duel ended", body: myN + " left your Bowling duel.", fromName: myN, fromUid: me });
           });
           bwStopPoll(); bwMatch = null; bwMid = null;
           try { localStorage.removeItem(BW_LS_MATCH); } catch (e) {}
@@ -2605,19 +2606,7 @@ a{color:var(--ha-cyan)}
           return true;
         });
       }
-      function bwNudge() {
-        if (!bwMatch || !bwMid) return;
-        var me = bwUid(); var opp = bwOtherUid(bwMatch, me);
-        try {
-          var last = +localStorage.getItem(BW_LS_NUDGE + bwMid) || 0;
-          if (Date.now() - last < 10 * 60 * 1000) { setMsg("Nudge already sent — give " + bwOtherName(bwMatch, me) + " a few more minutes."); return; }
-          localStorage.setItem(BW_LS_NUDGE + bwMid, String(Date.now()));
-        } catch (e) {}
-        bwMyName().then(function (myN) {
-          bwNotice(opp, { type: "turn", title: "Your turn in Bowling", body: myN + " is waiting for your frame in Bowling.", fromName: myN, fromUid: me });
-        });
-        setMsg("Nudge sent to " + bwOtherName(bwMatch, me) + ".");
-      }
+      /* BOWLING-NUDGE-GATE-2026-11-29 (Holo 19:23 "No more your turn dms"): the manual Nudge is REMOVED, not gated — bwNudge(), its button, its listener and its throttle key are gone. The top-nav "Your turn" indicator + Rooms are the signal now. Nothing in this file sends a "Your turn in Bowling" DM any more (the per-frame auto-notice is gone with it, below). */
 
       /* ---------- boot: restore a match, hub match links ---------- */
       function bwBoot() {
@@ -2645,7 +2634,7 @@ a{color:var(--ha-cyan)}
       window.holoBowling = {
         isFriend: bwIsFriend, openMatch: bwJoinMatch, challenge: bwChallenge,
         publishFrame: bwPublishFrame, pollNow: bwPollTick, leave: bwLeave,
-        nudge: bwNudge, rematch: bwRematch, state: function () { return bwMatch; },
+        rematch: bwRematch, state: function () { return bwMatch; },
         /* BOWLING-TURKEY-2026-11-27: test hooks — turkeyRun fires a run on
            demand (screenshot capture), turkeyActive/turkeyRuns read state. */
         turkeyRun: spawnTurkeyRun, turkeyActive: function () { return !!CELEB.turkey; }, turkeyRuns: function () { return CELEB.turkeyRuns; },
@@ -2653,7 +2642,6 @@ a{color:var(--ha-cyan)}
         setAuth: function (a) { try { if (a) localStorage.setItem(AUTH_KEY, JSON.stringify(a)); else localStorage.removeItem(AUTH_KEY); } catch (e) {} bwMyNameCache = null; return bwAuth(); },
         setMatch: function (mid, m) { if (mid) bwMatchList[mid] = m; bwMid = mid || null; bwMatch = m || null; if (m) { bwSeenMoves = m.moves || 0; bwSeenUpdated = m.updatedAt || 0; } return bwMatch; }
       };
-      $("bwNudgeBtn").addEventListener("click", bwNudge);
       $("bwLeaveBtn").addEventListener("click", bwLeave);
       bwBoot();
 
