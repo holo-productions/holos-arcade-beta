@@ -237,6 +237,7 @@
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="data:," />
     <title>Biology Explorer</title>
+    <!-- BIOEXP-POPUP-2026-11-28: hub pop-up style — the game reads bioexp_* keys and skips its own grade/mode/play sections on hubstart. -->
     <style>
       button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) { min-height: 2rem; }
       :root{
@@ -587,6 +588,9 @@ a{color:var(--ha-cyan)}
           <button class="pill-btn" id="btnTutorial" type="button">How to Play</button>
           <button class="pill-btn" id="btnRules" type="button">📜 Rules</button>
           <button class="pill-btn parent" id="btnParents" type="button">💬 Parent Feedback</button>
+          <!-- BIOEXP-POPUP-2026-11-28: hidden howBtn/rulesBtn — the hub pop-up's How to Play / Rules buttons click these inside the frame (same pattern as Pool's hidden howBtn). They open the same modals as the visible topstrip buttons. -->
+          <button class="pill-btn" id="howBtn" type="button" style="display:none" aria-hidden="true" tabindex="-1">How to Play</button>
+          <button class="pill-btn" id="rulesBtn" type="button" style="display:none" aria-hidden="true" tabindex="-1">Rules</button>
         </div>
       </div>
 
@@ -1082,6 +1086,69 @@ a{color:var(--ha-cyan)}
     var HINTS_PER_ROUND = { g46:3, g79:2, g1012:1 };
     var HINT_STORE_KEY = "biologyExplorer.hints.v1";
     try { if (localStorage.getItem(HINT_STORE_KEY) === "off") state.hints = false; } catch (e) {}
+    /* BIOEXP-POPUP-2026-11-28 (Holo 2026-11-28 13:02 "All should have the pop up style"):
+       the hub pop-up owns grade / mode / play / hints now. The game reads the
+       hub-written keys on load (and writes them back whenever the player picks
+       in the game's own home screen on a standalone visit, so the next hub
+       open remembers them). On hubstart (?hubstart=1 or ?solo=1) the game
+       skips its own grade/mode/play sections and shows only the topic picker. */
+    var BIOEXP_KEYS = { band:"bioexp_band", mode:"bioexp_mode", play:"bioexp_play", hints:"bioexp_hints" };
+    var BIOEXP_VALID = { band:["g46","g79","g1012"], mode:["quiz","match","tf"], play:["practice","stars"], hints:["on","off"] };
+    var BIOEXP_HUBSTART = false;
+    try {
+      var _bioQ = new URLSearchParams(window.location.search);
+      BIOEXP_HUBSTART = (_bioQ.get("hubstart") === "1" || _bioQ.get("solo") === "1");
+    } catch (e) {}
+    function bioexpRead(key){
+      try {
+        var v = localStorage.getItem(BIOEXP_KEYS[key]);
+        if (v && BIOEXP_VALID[key].indexOf(v) !== -1) return v;
+      } catch (e) {}
+      return null;
+    }
+    function bioexpWrite(key, val){
+      if (!val || BIOEXP_VALID[key].indexOf(val) === -1) return;
+      try { localStorage.setItem(BIOEXP_KEYS[key], val); } catch (e) {}
+    }
+    function bioexpApplyKeys(){
+      var v;
+      v = bioexpRead("band"); if (v) state.band = v;
+      v = bioexpRead("mode"); if (v) state.mode = v;
+      v = bioexpRead("play"); if (v) state.play = v;
+      v = bioexpRead("hints"); if (v) state.hints = (v === "on");
+      /* hints: when bioexp_hints is absent, state.hints keeps the legacy
+         biologyExplorer.hints.v1 value applied at init. Defaults when no key
+         exists at all match the state init: g46 / quiz / stars / hints on. */
+    }
+    function bioexpSyncHomeUI(){
+      var i, btns;
+      btns = document.querySelectorAll("[data-mode]");
+      for (i = 0; i < btns.length; i++) btns[i].setAttribute("aria-pressed", btns[i].getAttribute("data-mode") === state.mode ? "true" : "false");
+      btns = document.querySelectorAll("[data-play]");
+      for (i = 0; i < btns.length; i++) btns[i].setAttribute("aria-pressed", btns[i].getAttribute("data-play") === state.play ? "true" : "false");
+      renderHintToggle();
+      renderPlayNote();
+    }
+    function bioexpApplyHubstart(){
+      if (!BIOEXP_HUBSTART) return;
+      var home = $("viewHome");
+      if (!home) return;
+      /* Hide the hero + sections 1 & 2 (grade picker, mode seg, play cards,
+         hints toggle, play note). Keep only the topic picker (section 3)
+         + the footer — the topic grid is the level select and stays. */
+      var hide = home.querySelectorAll(".hero, #bandGrid, .mode-row, .play-grid, .hint-toggle-row, #playNote");
+      for (var i = 0; i < hide.length; i++) hide[i].classList.add("hidden");
+      var heads = home.querySelectorAll(".sec-head");
+      for (var j = 0; j < heads.length; j++){
+        if (!heads[j].querySelector("#topicBandLabel")) heads[j].classList.add("hidden");
+      }
+      /* No sections 1 & 2 above it now, so drop the "3 ·" from the heading. */
+      var lbl = $("topicBandLabel");
+      if (lbl && lbl.parentNode){
+        var t = lbl.parentNode.querySelector("h2");
+        if (t) t.textContent = "Pick a topic to explore";
+      }
+    }
     function hintsLeftForRound(){ return state.play === "practice" ? Infinity : HINTS_PER_ROUND[state.band]; }
     /* Hint CONTENT tiered by grade band (HINTS-2026-11-24): the True-or-False
        clue is the question's fun fact, trimmed by difficulty — Easy gets the
@@ -1130,7 +1197,7 @@ a{color:var(--ha-cyan)}
       $("bandGrid").innerHTML = h;
       var btns = $("bandGrid").querySelectorAll("[data-band]");
       for (var i = 0; i < btns.length; i++) btns[i].addEventListener("click", function(){
-        state.band = this.getAttribute("data-band"); renderBands(); renderTopics();
+        state.band = this.getAttribute("data-band"); bioexpWrite("band", state.band); renderBands(); renderTopics();
       });
     }
     function renderTopics(){
@@ -1169,6 +1236,7 @@ a{color:var(--ha-cyan)}
     }
     function setPlayMode(play){
       state.play = play;
+      bioexpWrite("play", play);
       var btns = document.querySelectorAll("[data-play]");
       for (var i = 0; i < btns.length; i++) btns[i].setAttribute("aria-pressed", btns[i].getAttribute("data-play") === play ? "true" : "false");
       renderPlayNote(); renderTopics();
@@ -1177,6 +1245,8 @@ a{color:var(--ha-cyan)}
       var btns = document.querySelectorAll("[data-" + attr + "]");
       for (var i = 0; i < btns.length; i++) btns[i].addEventListener("click", function(){
         state[key] = this.getAttribute("data-" + attr);
+        if (key === "mode") bioexpWrite("mode", state.mode);
+        else if (key === "play") bioexpWrite("play", state.play);
         for (var j = 0; j < btns.length; j++) btns[j].setAttribute("aria-pressed", btns[j] === this ? "true" : "false");
         renderPlayNote(); renderTopics();
       });
@@ -1508,6 +1578,12 @@ a{color:var(--ha-cyan)}
     document.addEventListener("keydown", function(e){ if (e.key === "Escape") closeModals(); });
     $("btnTutorial").addEventListener("click", function(){ openModal("modalTutorial"); });
     $("btnRules").addEventListener("click", function(){ openModal("modalRules"); });
+    /* BIOEXP-POPUP-2026-11-28: hidden howBtn/rulesBtn for the hub pop-up's
+       How to Play / Rules buttons — the hub clicks these inside the frame
+       (same as the Pool hidden-howBtn pattern). They open the same modals
+       as the visible topstrip buttons. */
+    var _bioHow = $("howBtn"); if (_bioHow) _bioHow.addEventListener("click", function(){ openModal("modalTutorial"); });
+    var _bioRules = $("rulesBtn"); if (_bioRules) _bioRules.addEventListener("click", function(){ openModal("modalRules"); });
     $("btnParents").addEventListener("click", function(){ openModal("modalParents"); });
     $("btnQuit").addEventListener("click", quitGame);
     $("btnCopyFeedback").addEventListener("click", function(){
@@ -1536,22 +1612,22 @@ a{color:var(--ha-cyan)}
     refreshMailLink();
 
     /* ================= INIT ================= */
+    bioexpApplyKeys(); /* BIOEXP-POPUP-2026-11-28: hub-written grade/mode/play/hints first, so the home renders reflect them. */
     bindSeg("mode", "mode");
     bindSeg("play", "play");
     renderHintToggle();
     $("btnHintToggle").addEventListener("click", function(){
       state.hints = !state.hints;
       try { localStorage.setItem(HINT_STORE_KEY, state.hints ? "on" : "off"); } catch (e) {}
+      bioexpWrite("hints", state.hints ? "on" : "off");
       renderHintToggle(); renderPlayNote(); renderTopics();
     });
     renderStarBank();
     renderBands();
     renderPlayNote();
     renderTopics();
-    /* HUBSTART-2026-11-27: hub "ONLY ONE START" — with ?hubstart=1 skip the
-       in-file start menu and go straight to gameplay. Defaults: band g46 (Grades 4-6), Quiz Quest mode, stars play, hints on. First topic: Cells. */
-    var __hubStart = false; try { __hubStart = new URLSearchParams(location.search).get('hubstart') === '1'; } catch(e) {}
-    if (__hubStart) { startGame('cells'); /* COIN-CLEANUP-2026-11-27: hubstart starts directly (no button click), so the INSERT-COIN line's click-listener never fires. The coin script runs during parsing, after this branch, so remove the line at DOMContentLoaded — a setTimeout(0) can fire before the coin script runs (verified in headless Chromium). */ (function(){var f=function(){var p=document.querySelector('.insert-coin');if(p&&p.parentNode)p.parentNode.removeChild(p);};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',f);else f();})(); }
+    bioexpSyncHomeUI(); /* BIOEXP-POPUP-2026-11-28: pressed states follow the applied keys. */
+    bioexpApplyHubstart(); /* BIOEXP-POPUP-2026-11-28: hubstart shows only the topic picker. */
     </script>
   
 <script>
