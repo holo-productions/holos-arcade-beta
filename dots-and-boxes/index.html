@@ -719,6 +719,7 @@ function countBoxes(bx) {
   return { p1:a, p2:b, left:left };
 }
 function playerName(p) {
+  if (typeof dbIsFriend === "function" && dbIsFriend()) return p===dbMyPlayer() ? "You" : dbOppShortName(); /* DOTS-AND-BOXES-DUEL: "You" / the opponent's Code Name in a duel */
   if (mode==="cpu" && p===2) return "Computer";
   return "Player " + p;
 }
@@ -892,6 +893,14 @@ function updateMatchUI(){
   for (var lv in levels) { var el2 = document.getElementById(levels[lv]); if (el2) el2.className = "btn" + (cpuLevel===lv ? " activeMode" : ""); }
   var dr = document.getElementById("diffRow");
   if (dr) dr.style.display = mode==="cpu" ? "flex" : "none";
+  if (typeof dbIsFriend === "function" && dbIsFriend()) { /* DOTS-AND-BOXES-DUEL: a duel is one round, not best-of-3 */
+    var dml = document.getElementById("matchLine");
+    if (dml) dml.textContent = "Duel vs " + dbOppShortName() + " · one round · most boxes wins";
+    var dsl = document.getElementById("streakLine");
+    if (dsl) dsl.textContent = "";
+    var dhm = document.getElementById("howMost");
+    if (dhm) dhm.textContent = "Most of " + totalBoxes() + " boxes wins the duel.";
+  }
 }
 function hideMatchBanner(){
   var mb = document.getElementById("matchBanner");
@@ -932,7 +941,7 @@ function render() {
       var btn = document.createElement("button");
       btn.className = "edge h" + (hEdges[rr][cc] ? " taken p"+hEdges[rr][cc] : "");
       btn.style.left = x(cc)+"px"; btn.style.top = y(rr)+"px"; btn.style.width = gap+"px";
-      btn.disabled = gameOver || hEdges[rr][cc]!==0 || (mode==="cpu" && current===2);
+      btn.disabled = gameOver || hEdges[rr][cc]!==0 || (mode==="cpu" && current===2) || (typeof dbIsFriend === "function" && dbIsFriend() && current!==dbMyPlayer()); /* DOTS-AND-BOXES-DUEL: edges are tappable only on my turn — `current` is the local mirror of the match turn, so this also covers the window while a move post is still in flight */
       btn.setAttribute("aria-label", "Horizontal edge row "+rr+" col "+cc);
       var line = document.createElement("span"); line.className="line"; btn.appendChild(line);
       btn.addEventListener("click", function(){ claimEdge("h", rr, cc); });
@@ -945,7 +954,7 @@ function render() {
       var btn = document.createElement("button");
       btn.className = "edge v" + (vEdges[rr][cc] ? " taken p"+vEdges[rr][cc] : "");
       btn.style.left = x(cc)+"px"; btn.style.top = y(rr)+"px"; btn.style.height = gap+"px";
-      btn.disabled = gameOver || vEdges[rr][cc]!==0 || (mode==="cpu" && current===2);
+      btn.disabled = gameOver || vEdges[rr][cc]!==0 || (mode==="cpu" && current===2) || (typeof dbIsFriend === "function" && dbIsFriend() && current!==dbMyPlayer()); /* DOTS-AND-BOXES-DUEL: edges are tappable only on my turn — `current` is the local mirror of the match turn, so this also covers the window while a move post is still in flight */
       btn.setAttribute("aria-label", "Vertical edge row "+rr+" col "+cc);
       var line = document.createElement("span"); line.className="line"; btn.appendChild(line);
       btn.addEventListener("click", function(){ claimEdge("v", rr, cc); });
@@ -974,6 +983,18 @@ function render() {
 function claimEdge(type, r, c) {
   if (gameOver) return;
   if (mode==="cpu" && current===2) return;
+  if (typeof dbIsFriend === "function" && dbIsFriend()) { /* DOTS-AND-BOXES-DUEL: a tap posts the move — only on my turn, never while a post is in flight */
+    if (!dbIsMyTurn()) return;
+    if (current!==dbMyPlayer()) return; /* the local turn already moved (post in flight) */
+    if (typeof dbIsPosting === "function" && dbIsPosting()) return;
+    if (type==="h" ? hEdges[r][c]!==0 : vEdges[r][c]!==0) return;
+    var dbBefore = countBoxes(boxes);
+    applyEdge(type, r, c);
+    var dbAfter = countBoxes(boxes);
+    var dbMadeBox = (dbAfter.p1 + dbAfter.p2) > (dbBefore.p1 + dbBefore.p2);
+    if (typeof dbAfterLocalMove === "function") dbAfterLocalMove(dbEdgeVerb(type, r, c, dbMadeBox), {type: type, r: r, c: c});
+    return;
+  }
   applyEdge(type, r, c);
 }
 function applyEdge(type, r, c) {
@@ -992,14 +1013,16 @@ function applyEdge(type, r, c) {
        human lost). */
     var total = totalBoxes();
     var perfect = (counts.p1===total || counts.p2===total) && !(mode==="cpu" && counts.p2===total);
-    if (counts.p1 > counts.p2) { scores.p1++; document.getElementById("status").textContent = (perfect ? "Perfect! " : "") + playerName(1) + " wins " + counts.p1 + " to " + counts.p2 + "."; }
-    else if (counts.p2 > counts.p1) { scores.p2++; document.getElementById("status").textContent = (perfect ? "Perfect! " : "") + playerName(2) + " wins " + counts.p2 + " to " + counts.p1 + "."; }
-    else { scores.draws++; document.getElementById("status").textContent = "It is a draw " + counts.p1 + " to " + counts.p2 + "."; }
-    recordRoundResult(counts.p1 > counts.p2 ? 1 : counts.p2 > counts.p1 ? 2 : 0);
+    var dbDuel = (typeof dbIsFriend === "function" && dbIsFriend()); /* DOTS-AND-BOXES-DUEL: a duel round never touches the solo records or the best-of-3 match */
+    if (counts.p1 > counts.p2) { if (!dbDuel) scores.p1++; document.getElementById("status").textContent = (perfect ? "Perfect! " : "") + (dbDuel && playerName(1)==="You" ? "You win " : playerName(1) + " wins ") + counts.p1 + " to " + counts.p2 + "."; }
+    else if (counts.p2 > counts.p1) { if (!dbDuel) scores.p2++; document.getElementById("status").textContent = (perfect ? "Perfect! " : "") + (dbDuel && playerName(2)==="You" ? "You win " : playerName(2) + " wins ") + counts.p2 + " to " + counts.p1 + "."; }
+    else { if (!dbDuel) scores.draws++; document.getElementById("status").textContent = "It is a draw " + counts.p1 + " to " + counts.p2 + "."; }
+    if (!dbDuel) recordRoundResult(counts.p1 > counts.p2 ? 1 : counts.p2 > counts.p1 ? 2 : 0);
     if (perfect) showPerfect();
     document.getElementById("passMsg").textContent = "";
-    saveScores();
+    if (!dbDuel) saveScores();
     render();
+    if (dbDuel && typeof dbOnRoundEnd === "function") dbOnRoundEnd(counts); /* DOTS-AND-BOXES-DUEL: local end UI only — the result post happens in claimEdge via dbAfterLocalMove */
     return;
   }
   if (completed > 0) {
@@ -1011,7 +1034,8 @@ function applyEdge(type, r, c) {
   }
   current = current===1 ? 2 : 1;
   document.getElementById("status").textContent = "";
-  if (mode==="2p") document.getElementById("passMsg").textContent = "Pass the phone to " + playerName(current);
+  if (typeof dbIsFriend === "function" && dbIsFriend()) document.getElementById("passMsg").textContent = (current===dbMyPlayer() ? "Your turn" : dbOppShortName() + "'s turn"); /* DOTS-AND-BOXES-DUEL: no pass-the-phone in a duel */
+  else if (mode==="2p") document.getElementById("passMsg").textContent = "Pass the phone to " + playerName(current);
   else document.getElementById("passMsg").textContent = current===2 ? "Computer is thinking..." : "Your turn";
   render();
   if (mode==="cpu" && current===2 && !gameOver) setTimeout(cpuMove, 500);
@@ -1094,11 +1118,13 @@ function chooseCpuEdge(h, v, bx, level) {
   return edges[Math.floor(Math.random()*edges.length)];
 }
 function cpuMove() {
+  if (typeof dbIsFriend === "function" && dbIsFriend()) return; /* DOTS-AND-BOXES-DUEL: no AI turn in a duel — the opponent's move arrives by poll */
   if (gameOver || current!==2) return;
   var edge = chooseCpuEdge(hEdges, vEdges, boxes, cpuLevel);
   if (edge) applyEdge(edge.type, edge.r, edge.c);
 }
 function newRound() {
+  if (typeof dbIsFriend === "function" && dbIsFriend()) return; /* DOTS-AND-BOXES-DUEL: a duel round ends only by post; rematch goes through the hub */
   hidePerfect();
   if (matchOver) resetMatch();
   applyHubBoardSize();
@@ -1110,13 +1136,16 @@ function newRound() {
   render();
 }
 function restartAll() {
+  if (typeof dbIsFriend === "function" && dbIsFriend()) return; /* DOTS-AND-BOXES-DUEL: no Restart in a duel */
   scores = { p1:0, p2:0, draws:0 };
   saveScores();
   resetMatch();
   newRound();
 }
-function setMode(m) { mode=m; try { localStorage.setItem("holos-arcade-dots-and-boxes-mode", m==="cpu" ? "solo" : "2p"); } catch(e) {} resetMatch(); newRound(); }
+function setMode(m) { if (typeof dbIsFriend === "function" && dbIsFriend()) return; /* DOTS-AND-BOXES-DUEL: mode is locked to the duel */
+  mode=m; try { localStorage.setItem("holos-arcade-dots-and-boxes-mode", m==="cpu" ? "solo" : "2p"); } catch(e) {} resetMatch(); newRound(); }
 function setSize(n) {
+  if (typeof dbIsFriend === "function" && dbIsFriend()) return; /* DOTS-AND-BOXES-DUEL: the duel board is 3x3 */
   if (n===boardSize) return;
   boardSize = n; DOTS = boardSize + 1;
   saveSettings();
@@ -1260,5 +1289,623 @@ if (typeof module !== "undefined" && module.exports) {
   start.addEventListener('click',function(){if(p.parentNode)p.parentNode.removeChild(p);});
 }catch(e){}})();
 </script>
+<script>
+"use strict";
+/* DOTS-AND-BOXES-DUEL-2026-11-29 — turn-based Duel layer (Holo 2026-11-29 11:48).
+   Mirrors the Cribbage cb* layer + the Bowling bw* join: same RTDB shapes
+   (turnMatches + notice), same fail-soft pattern (api -> null on any failure;
+   callers toast, never claim success), same Pool pf* auth (the hub's FLAT
+   record {uid, idToken, refreshToken, email, exp} — NOT the Firebase-SDK
+   {user, token} shape). Solo untouched: none of this runs unless dbFriend is
+   true, which only the match entry points below ever set. Hub part
+   (TURN_GAMES entry, handIntoDotsAndBoxes, match view) + rules R4 (add
+   'dots-and-boxes' to the turnMatches .validate state branch + game list)
+   are separate — until R4 publishes, duel creation / accept / moves are
+   denied by the live rules.
+
+   TURN STRUCTURE (a "move" = each drawn edge):
+   - The match is hub-created with state {phase:'setup', difficulty}.
+     FIRST = ACCEPTER (Pool/Bowling pattern): the accepter is Player 1 and
+     draws the first edge, so the challenged player moves first.
+   - Accept is game-side (Battleship pattern): the accepter's client builds
+     the empty 3x3 board and flips status to 'playing' (bUid may flip
+     waiting->playing). No server dealing needed — the board starts empty.
+   - A move = drawing one edge between adjacent dots. Completing a box
+     claims it AND grants another turn (the base applyEdge already keeps
+     `current` on the mover when a box completes); the move POST carries the
+     full resulting state, so `turn` passes correctly either way.
+   - The round ends when all boxes are claimed; most boxes wins, equal
+     boxes is a draw. The winner POSTs status 'won' (winner = their uid);
+     a draw POSTs status 'draw' (winner null). One round decides the duel —
+     the base best-of-3 match + streaks never run in a duel.
+   - Difficulty is locked to the match (challenger picks in the pop-up,
+     default Normal) and recorded in state.difficulty; it has no gameplay
+     effect in a duel (both sides are human) and does NOT change the setup —
+     cpuLevel only tunes the computer, so the duel board is always 3x3.
+   - Rematch goes through the hub (Rooms / match view) with firstUid
+     alternation — the in-game New Round / Restart buttons are hidden in a
+     duel. Rematches alternate who is Player 1 (who draws first). */
+var DB_GAME = "dots-and-boxes";
+var DB_POLL_MS = 4000;
+var DB_LS_MATCH = "db_duel_match";
+var DB_AUTH_KEY = "holos-firebase-auth";
+var DB_RTDB = "https://holos-arcade-default-rtdb.firebaseio.com";
+var DB_API_KEY = "AIzaSyB14R-XM3k7Nab5kgizi3joOK_pI-uK9Ak";
+var dbFriend = false;
+var dbMatch = null;
+var dbMid = null;
+var dbContext = null;
+var dbPollTimer = null;
+var dbSeenMoves = -1;
+var dbSeenUpdated = -1;
+var dbBusy = false;
+var dbLiveName = {};
+var dbMatchList = {};
+var dbMyNameCache = null;
+var dbLastEdge = null;
+
+function dbIsFriend(){ return !!dbFriend; }
+function dbAuth(){ try{ return JSON.parse(localStorage.getItem(DB_AUTH_KEY) || "null"); }catch(e){ return null; } }
+function dbUid(){ var a = dbAuth(); return a ? (a.uid || null) : null; }
+function dbMyName(){
+  if(dbMyNameCache) return dbMyNameCache;
+  if(dbMatch){ var me = dbUid(); if(me === dbMatch.aUid && dbMatch.aName) return dbMatch.aName; if(me === dbMatch.bUid && dbMatch.bName) return dbMatch.bName; }
+  return "A player";
+}
+function dbRefreshMyName(){
+  var me = dbUid(); if(!me) return;
+  dbApi("GET", "/users/" + encodeURIComponent(me)).then(function(u){
+    if(u && (u.username || u.name)){ dbMyNameCache = String(u.username || u.name); }
+  });
+}
+function dbOppUid(m){ var me = dbUid(); return (m && m.aUid === me) ? m.bUid : (m ? m.aUid : null); }
+function dbOppName(m){
+  var opp = dbOppUid(m);
+  if(opp && dbLiveName[opp]) return dbLiveName[opp];
+  if(!m) return "your opponent";
+  var me = dbUid();
+  return (m.aUid === me) ? (m.bName || "your opponent") : (m.aName || "your opponent");
+}
+function dbOppShortName(){ return dbOppName(dbMatch); }
+function dbRefreshLiveName(uid){
+  if(!uid) return;
+  dbApi("GET", "/users/" + encodeURIComponent(uid)).then(function(u){
+    if(u && (u.username || u.name)){ dbLiveName[uid] = String(u.username || u.name); dbRenderDuelChrome(); }
+  });
+}
+/* Player 1 is the accepter (xUid, first to move); Player 2 is the challenger (oUid). */
+function dbMyPlayer(){ if(!dbMatch) return 1; return dbUid() === dbMatch.xUid ? 1 : 2; }
+function dbIsMyTurn(){ return !!(dbFriend && dbMatch && dbMatch.status === "playing" && dbMatch.turn === dbUid()); }
+function dbIsPosting(){ return !!dbBusy; }
+
+/* ---- auth + API (Pool pfAuth / pfFreshToken / pfApi — the FLAT record) ---- */
+function dbFreshToken(){
+  var a = dbAuth(); if(!a) return Promise.resolve(null);
+  if(a.exp && a.exp > Date.now() + 60000) return Promise.resolve(a.idToken);
+  if(!a.refreshToken) return Promise.resolve(null);
+  return fetch("https://securetoken.googleapis.com/v1/token?key=" + DB_API_KEY, {method:"POST", headers:{"Content-Type":"application/x-www-form-urlencoded"}, body:"grant_type=refresh_token&refresh_token=" + encodeURIComponent(a.refreshToken)})
+    .then(function(r){ return r.json(); })
+    .then(function(j){ if(j && j.id_token){ a.idToken = j.id_token; a.refreshToken = j.refresh_token || a.refreshToken; a.exp = Date.now() + ((parseInt(j.expires_in, 10) || 3600) * 1000); try{ localStorage.setItem(DB_AUTH_KEY, JSON.stringify(a)); }catch(e){} return a.idToken; } return null; })
+    .catch(function(){ return null; });
+}
+function dbApi(method, path, body){
+  return dbFreshToken().then(function(tok){
+    if(!tok) return null;
+    var opts = {method: method, headers: {"Content-Type":"application/json"}};
+    if(body !== undefined) opts.body = JSON.stringify(body);
+    return fetch(DB_RTDB + path + ".json?auth=" + encodeURIComponent(tok), opts)
+      .then(function(r){ return r.ok ? r.json().catch(function(){ return true; }) : null; })
+      .catch(function(){ return null; });
+  }).catch(function(){ return null; });
+}
+function dbSay(msg){ try{ var s = document.getElementById("status"); if(s) s.textContent = msg; }catch(e){} }
+function dbNeedUpdate(){ dbSay("⚠️ That didn’t save — one more Arcade update is needed before this Duel will sync."); }
+function dbEsc(s){ return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+
+/* ---- serialize / apply ----
+   EXACT state shape (the R4 edits file needs this):
+   { phase:"play"|"over", size:3,
+     hEdges:[[0..2]...] (size+1 rows x size cols), vEdges:[[0..2]...] (size rows x size+1 cols),
+     boxes:[[0..2]...] (size x size), scores:{<uid>:n, <uid>:n},
+     turnUid:<uid>, winnerUid:<uid>|null, difficulty:"normal"|..., lastEdge:{type:"h"|"v", r, c}|null }
+   Edge/box values are PLAYER NUMBERS (0 empty, 1 = Player 1 = accepter/xUid,
+   2 = Player 2 = challenger/oUid) — the same values the base game uses. */
+function dbCloneGrid(g){ return (g || []).map(function(row){ return (row || []).slice(); }); }
+function dbSerialize(){
+  var counts = countBoxes(boxes);
+  var me = dbUid(), x = dbMatch ? dbMatch.xUid : null, o = dbMatch ? dbMatch.oUid : null;
+  var scores = {};
+  if(x) scores[x] = counts.p1;
+  if(o) scores[o] = counts.p2;
+  var st = {
+    phase: gameOver ? "over" : "play",
+    size: boardSize,
+    hEdges: dbCloneGrid(hEdges),
+    vEdges: dbCloneGrid(vEdges),
+    boxes: dbCloneGrid(boxes),
+    scores: scores,
+    turnUid: current === 1 ? x : o,
+    winnerUid: null,
+    difficulty: (dbMatch && dbMatch.state && dbMatch.state.difficulty) || "normal",
+    lastEdge: dbLastEdge ? {type: dbLastEdge.type, r: dbLastEdge.r, c: dbLastEdge.c} : null
+  };
+  if(gameOver){
+    if(counts.p1 > counts.p2) st.winnerUid = x;
+    else if(counts.p2 > counts.p1) st.winnerUid = o;
+  }
+  return st;
+}
+function dbApplyState(st){
+  if(!st || typeof st !== "object") return;
+  var me = dbUid(), x = dbMatch ? dbMatch.xUid : null, o = dbMatch ? dbMatch.oUid : null;
+  boardSize = (st.size === 4 || st.size === 5) ? st.size : 3;
+  DOTS = boardSize + 1;
+  mode = "2p";
+  matchWins = { p1: 0, p2: 0 }; matchOver = false;
+  initState();
+  if(st.hEdges) hEdges = dbCloneGrid(st.hEdges);
+  if(st.vEdges) vEdges = dbCloneGrid(st.vEdges);
+  if(st.boxes) boxes = dbCloneGrid(st.boxes);
+  current = (st.turnUid && o && st.turnUid === o) ? 2 : 1;
+  gameOver = st.phase === "over";
+  dbLastEdge = st.lastEdge ? {type: st.lastEdge.type, r: st.lastEdge.r, c: st.lastEdge.c} : null;
+  hidePerfect();
+  hideMatchBanner();
+  var counts = countBoxes(boxes);
+  if(gameOver){
+    var mine = dbMyPlayer() === 1 ? counts.p1 : counts.p2;
+    var theirs = dbMyPlayer() === 1 ? counts.p2 : counts.p1;
+    if(st.winnerUid === me) dbSay("You win " + mine + " to " + theirs + ".");
+    else if(st.winnerUid) dbSay(dbOppShortName() + " wins " + theirs + " to " + mine + ".");
+    else dbSay("It is a draw " + counts.p1 + " to " + counts.p2 + ".");
+    var total = totalBoxes();
+    if(counts.p1 === total || counts.p2 === total) showPerfect();
+    document.getElementById("passMsg").textContent = "";
+  } else {
+    document.getElementById("status").textContent = "";
+    document.getElementById("passMsg").textContent = current === dbMyPlayer() ? "Your turn" : dbOppShortName() + "'s turn";
+  }
+  render();
+  dbRenderDuelChrome();
+  if(gameOver) dbShowDuelEnd();
+}
+function dbNormalizeState(m){
+  if(!m.state || typeof m.state !== "object") m.state = {};
+  if(!m.state.phase) m.state.phase = "setup";
+  if(!m.state.size) m.state.size = 3;
+  if(!m.state.difficulty) m.state.difficulty = "normal";
+}
+function dbEdgeVerb(type, r, c, madeBox){
+  var v = "drew a " + (type === "h" ? "horizontal" : "vertical") + " edge (" + r + "," + c + ")";
+  if(madeBox) v += " — box!";
+  if(gameOver) v += " — game over";
+  return v;
+}
+
+/* ---- publish ---- */
+function dbBasePatch(){
+  var me = dbUid(), now = Date.now();
+  var st = dbSerialize();
+  return {
+    state: st,
+    turn: st.turnUid,
+    status: "playing", winner: dbMatch ? (dbMatch.winner || null) : null,
+    lastMoveAt: now, lastMoveBy: me, lastMoveCell: dbLastEdge ? (dbLastEdge.type + ":" + dbLastEdge.r + ":" + dbLastEdge.c) : null,
+    history: ((dbMatch.history || []).slice(-19)), moves: (dbMatch.moves || 0) + 1, updatedAt: now
+  };
+}
+function dbApplyPatchLocally(patch){
+  dbMatch.state = patch.state; dbMatch.turn = patch.turn; dbMatch.status = patch.status;
+  dbMatch.winner = patch.winner; dbMatch.lastMoveAt = patch.lastMoveAt; dbMatch.lastMoveBy = patch.lastMoveBy;
+  dbMatch.lastMoveCell = patch.lastMoveCell; dbMatch.history = patch.history; dbMatch.moves = patch.moves;
+  dbMatch.updatedAt = patch.updatedAt;
+  dbSeenMoves = patch.moves; dbSeenUpdated = patch.updatedAt;
+  dbMatchList[dbMid] = dbMatch;
+}
+function dbPublish(patch, verb){
+  if(!dbMatch || !dbMid || dbBusy) return Promise.resolve(false);
+  if(verb) patch.history.push(verb);
+  dbBusy = true;
+  function attempt(n){
+    return dbApi("PATCH", "/turnMatches/" + encodeURIComponent(dbMid), patch).then(function(out){
+      if(out){ dbBusy = false; dbApplyPatchLocally(patch); return true; }
+      if(n > 1) return attempt(n - 1);
+      dbBusy = false; dbNeedUpdate(); return false;
+    }).catch(function(){ if(n > 1) return attempt(n - 1); dbBusy = false; dbNeedUpdate(); return false; });
+  }
+  return attempt(3);
+}
+function dbAfterLocalMove(verb, edge){
+  if(!dbFriend || !dbMatch || !dbMid) return;
+  if(dbMatch.status !== "playing") return;
+  if(edge) dbLastEdge = edge;
+  var patch = dbBasePatch();
+  if(gameOver){
+    var counts = countBoxes(boxes);
+    if(counts.p1 > counts.p2){ patch.status = "won"; patch.winner = dbMatch.xUid; }
+    else if(counts.p2 > counts.p1){ patch.status = "won"; patch.winner = dbMatch.oUid; }
+    else { patch.status = "draw"; patch.winner = null; }
+  }
+  dbPublish(patch, verb || "drew an edge").then(function(ok){
+    if(!ok) return;
+    if(gameOver) dbShowDuelEnd();
+    else { render(); dbRenderDuelChrome(); } /* the match row now confirms the turn — refresh the buttons + bar */
+  });
+  dbRenderDuelChrome();
+}
+/* Local end UI only — the result POST happens in claimEdge via dbAfterLocalMove,
+   which runs right after applyEdge returns. */
+function dbOnRoundEnd(counts){
+  if(!dbFriend) return;
+  dbShowDuelEnd();
+}
+function dbShowDuelEnd(){
+  try{
+    var counts = countBoxes(boxes);
+    var me = dbUid();
+    var mine = dbMyPlayer() === 1 ? counts.p1 : counts.p2;
+    var theirs = dbMyPlayer() === 1 ? counts.p2 : counts.p1;
+    var opp = dbOppShortName();
+    /* The winner's own client shows this BEFORE its result post lands
+       (dbOnRoundEnd runs inside applyEdge, the post runs after), so when
+       the match row has no winner/status yet, read the result off the
+       board itself instead of falling back to a vague line. */
+    var winnerUid = (dbMatch && dbMatch.winner) || null;
+    var isDraw = (dbMatch && dbMatch.status === "draw");
+    if(!winnerUid && !isDraw && gameOver){
+      if(counts.p1 > counts.p2) winnerUid = dbMatch ? dbMatch.xUid : null;
+      else if(counts.p2 > counts.p1) winnerUid = dbMatch ? dbMatch.oUid : null;
+      else isDraw = true;
+    }
+    if(!winnerUid && !isDraw) return;
+    var title;
+    if(isDraw) title = "🤝 A draw! You " + mine + " – " + opp + " " + theirs;
+    else if(winnerUid === me) title = "🏆 You win the duel! You " + mine + " – " + opp + " " + theirs;
+    else title = "👤 " + opp + " wins the duel · You " + mine + " – " + opp + " " + theirs;
+    var mb = document.getElementById("matchBanner");
+    var mt = document.getElementById("matchBannerText");
+    if(mt) mt.textContent = title;
+    if(mb) mb.classList.add("show");
+    dbSay(title + " Rematch from the Rooms page — the rematch alternates who draws first.");
+    render(); dbRenderDuelChrome();
+  }catch(e){}
+}
+
+/* ---- accept (accepter builds the empty board) ---- */
+function dbAccept(){
+  var me = dbUid();
+  if(!me || !dbMatch || dbMatch.status !== "waiting" || dbMatch.bUid !== me) return Promise.resolve(false);
+  if(dbBusy) return Promise.resolve(false);
+  boardSize = 3; DOTS = 4; mode = "2p";
+  resetMatch();
+  initState();
+  current = 1; gameOver = false;
+  dbLastEdge = null;
+  hidePerfect();
+  document.getElementById("status").textContent = "";
+  // The first turn goes to the row's xUid — in a fresh challenge that is me,
+  // in a rematch it may be the challenger (firstUid alternation). Player 1
+  // is xUid, so current = 1 above already means xUid moves first.
+  var firstUid = (dbMatch.xUid || me);
+  var firstIsMe = (firstUid === me);
+  document.getElementById("passMsg").textContent = firstIsMe
+    ? "Your turn — draw the first edge"
+    : dbOppName(dbMatch) + " moves first — they draw the first edge";
+  var now = Date.now();
+  var patch = { state: dbSerialize(), status: "playing", turn: firstUid, updatedAt: now,
+    lastMoveAt: now, lastMoveBy: me, lastMoveCell: null,
+    history: ((dbMatch.history || []).slice(-19)).concat([firstIsMe ? "accepted — your move, draw the first edge" : "accepted — " + dbOppName(dbMatch) + " draws first"]),
+    moves: (dbMatch.moves || 0) + 1 };
+  dbBusy = true;
+  return dbApi("PATCH", "/turnMatches/" + encodeURIComponent(dbMid), patch).then(function(out){
+    dbBusy = false;
+    if(!out){ dbNeedUpdate(); return false; }
+    dbApplyPatchLocally(patch);
+    dbStartPoll();
+    dbSay(firstIsMe ? "Your turn — draw the first edge." : dbOppName(dbMatch) + " draws first — watch for their edge.");
+    render(); dbRenderDuelChrome();
+    return true;
+  }).catch(function(){ dbBusy = false; dbNeedUpdate(); return false; });
+}
+
+/* ---- join / poll / apply ---- */
+function dbJoinMatch(mid){
+  var me = dbUid();
+  if(!me){ dbSay("Sign in to the Arcade to play a duel — duels need your Arcade account."); return Promise.resolve(false); }
+  return dbApi("GET", "/turnMatches/" + encodeURIComponent(mid)).then(function(m){
+    if(!m || typeof m !== "object" || m.game !== DB_GAME){ dbSay("⚠️ That duel couldn’t be found — it may have ended, or it isn’t yours."); return false; }
+    if(m.aUid !== me && m.bUid !== me){ dbSay("⚠️ That duel already started — only the two players can open it."); return false; }
+    dbNormalizeState(m);
+    if((m.status === "playing" || m.status === "waiting") && m.updatedAt && (Date.now() - m.updatedAt) > 7 * 86400000){
+      dbApi("PATCH", "/turnMatches/" + encodeURIComponent(mid), {status: "expired", updatedAt: Date.now()});
+      m.status = "expired";
+    }
+    if(m.status === "expired"){ dbSay("⏳ This duel expired — challenge again any time."); return false; }
+    if(m.status === "declined"){ dbSay("⚠️ This duel was declined."); return false; }
+    if(m.status === "left"){ dbSay("⚠️ This duel ended — a player left."); return false; }
+    dbMatchList[mid] = m; dbMid = mid; dbMatch = m;
+    dbSeenMoves = m.moves || 0; dbSeenUpdated = m.updatedAt || 0;
+    try{ localStorage.setItem(DB_LS_MATCH, mid); }catch(e){}
+    dbEnterFriend();
+    dbRefreshMyName();
+    if(m.status === "waiting"){
+      if(m.bUid === me){ return dbAccept(); }
+      boardSize = 3; DOTS = 4; mode = "2p";
+      resetMatch(); initState(); current = 1; gameOver = false; dbLastEdge = null;
+      hidePerfect();
+      render(); dbRenderDuelChrome();
+      dbSay("Waiting for " + dbOppName(m) + " to accept…");
+      dbStartPoll();
+      return true;
+    }
+    if(m.state && m.state.phase && m.state.phase !== "setup") dbApplyState(m.state);
+    else { boardSize = 3; DOTS = 4; mode = "2p"; resetMatch(); initState(); current = 1; gameOver = false; render(); }
+    if(m.status === "won" || m.status === "draw"){ dbShowDuelEnd(); }
+    else { dbSay(dbIsMyTurn() ? "Your turn — draw an edge." : ("Waiting for " + dbOppName(m) + "…")); }
+    dbRefreshLiveName(dbOppUid(m));
+    dbStartPoll();
+    render(); dbRenderDuelChrome();
+    return true;
+  });
+}
+function dbStartPoll(){ dbStopPoll(); dbPollTimer = setInterval(dbPollTick, DB_POLL_MS); }
+function dbStopPoll(){ if(dbPollTimer){ clearInterval(dbPollTimer); dbPollTimer = null; } }
+function dbPollTick(){
+  if(!dbMatch || !dbMid) return;
+  if(document.hidden) return;
+  if(dbMatch.status !== "waiting" && dbMatch.status !== "playing") return;
+  dbApi("GET", "/turnMatches/" + encodeURIComponent(dbMid)).then(function(m){
+    if(!m || typeof m !== "object") return;
+    if(m.updatedAt === dbSeenUpdated && (m.moves || 0) === dbSeenMoves) return;
+    var wasStatus = dbMatch.status, wasTurn = dbMatch.turn;
+    dbNormalizeState(m);
+    dbMatch = m; dbSeenMoves = m.moves || 0; dbSeenUpdated = m.updatedAt || 0;
+    if((m.status === "playing" || m.status === "waiting") && m.updatedAt && (Date.now() - m.updatedAt) > 7 * 86400000){
+      dbApi("PATCH", "/turnMatches/" + encodeURIComponent(dbMid), {status: "expired", updatedAt: Date.now()});
+      m.status = "expired";
+    }
+    if(m.status === "won" || m.status === "draw"){ dbApplyMatch(m); dbShowDuelEnd(); return; }
+    if(m.status === "left" || m.status === "declined"){
+      dbSay(dbOppName(m) + " " + (m.status === "left" ? "left the duel." : "declined the duel."));
+      dbStopPoll(); dbRestoreSolo(); return;
+    }
+    if(m.status === "expired"){ dbSay("⏳ This duel expired — challenge again any time."); dbStopPoll(); dbRestoreSolo(); return; }
+    if(m.status === "playing" && wasStatus === "waiting"){
+      dbSay(dbOppName(m) + " accepted! " + (m.turn === dbUid() ? "Your turn — draw the first edge." : "They draw first — watch for their edge."));
+    }
+    if(m.status === "playing" && m.turn === dbUid() && wasTurn !== dbUid()) dbSay("Your turn — draw an edge.");
+    dbApplyMatch(m);
+  });
+}
+function dbApplyMatch(m){
+  if(!dbMatch) return;
+  if(m.state && m.state.phase && m.state.phase !== "setup") dbApplyState(m.state);
+  render(); dbRenderDuelChrome();
+}
+
+/* Notices use the Pool pfNotice path — POST /users/<uid>/notifications with
+   a type-'turn' notice (the hub pops it
+   bottom-right + lists it in Inbox; 'turn' is already in the R3
+   notifications allow-list: hasChildren type/title/body/createdAt, title
+   ≤120, body ≤600). The old /dmInbox/<uid>/msgs path is a TOP-LEVEL
+   /dmInbox node — live R3 has NO top-level /dmInbox rule (the only
+   dmInbox rule is nested under users/$uid/dmInbox/$threadId, with a
+   validate expecting withUid/withName/lastMessageAt/unread), so those
+   writes were DENIED live; the jsdom probes only "proved" them because
+   the mock RTDB does not enforce rules. Mirrors Gomoku gmkNotice. */
+function dbNotice(toUid, notice){
+  if(!toUid || !notice) return Promise.resolve(null);
+  var body = {type: String(notice.type || "turn").slice(0, 40), title: String(notice.title || "").slice(0, 120), body: String(notice.body || "").slice(0, 600), createdAt: Date.now(), read: false};
+  if(notice.link) body.link = String(notice.link).slice(0, 120);
+  if(notice.fromName) body.fromName = String(notice.fromName).slice(0, 60);
+  if(notice.fromUid) body.fromUid = String(notice.fromUid).slice(0, 80);
+  return dbApi("POST", "/users/" + encodeURIComponent(toUid) + "/notifications", body);
+}
+
+/* ---- leave ---- */
+function dbLeave(){
+  if(!dbMatch || !dbMid) return Promise.resolve(false);
+  var me = dbUid();
+  var m = dbMatch, mid = dbMid;
+  if(m.status !== "playing" && m.status !== "waiting"){ dbRestoreSolo(); return Promise.resolve(true); }
+  return dbApi("PATCH", "/turnMatches/" + encodeURIComponent(mid), {status: "left", winner: null, updatedAt: Date.now()}).then(function(r){
+    if(r === null){ dbSay("⚠️ That did not save — the new rules publish is still pending. Try again in a moment."); return false; }
+    var opp = dbOppUid(m);
+    /* Fire-and-forget: a failed notice must not block the Leave (the PATCH
+       above already landed and the solo restore below runs regardless). */
+    dbNotice(opp, {type: "turn", title: dbMyName() + " left your Dots and Boxes duel", body: dbMyName() + " left your Dots and Boxes duel (dots-and-boxes, match " + mid + "). Open it here: game:dots-and-boxes?match=" + mid, link: "game:dots-and-boxes?match=" + mid, fromName: dbMyName(), fromUid: me});
+    dbRestoreSolo();
+    dbSay("You left the duel.");
+    return true;
+  });
+}
+
+/* ---- duel chrome ---- */
+function dbEnsureDuelBar(){
+  try{
+    if(document.getElementById("dbDuelBar")) return;
+    var st = document.createElement("style");
+    st.textContent = ".db-duelbar{background:#22163a;border:3px solid #9b5de5;border-radius:12px;padding:8px 12px;margin-bottom:12px;font-size:14px;color:#f5efff}.db-duel-line{display:flex;justify-content:space-between;gap:4px 8px;align-items:baseline;flex-wrap:wrap}.db-duel-line strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.db-duel-turn{color:#4cc9f0;font-weight:700;white-space:nowrap}.db-duel-actions{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.db-duel-actions .btn{flex:1;min-height:36px;font-size:13.5px}";
+    document.head.appendChild(st);
+    var bar = document.createElement("div");
+    bar.className = "db-duelbar"; bar.id = "dbDuelBar"; bar.style.display = "none";
+    bar.innerHTML = '<div class="db-duel-line"><strong id="dbDuelVs">👥 Duel</strong><span class="db-duel-turn" id="dbDuelTurn"></span></div><div class="db-duel-actions"><button class="btn" id="dbLeaveBtn" type="button">🚪 Leave duel</button></div>';
+    var anchor = document.querySelector(".gv-mid .boardWrap") || document.querySelector(".boardWrap");
+    if(anchor && anchor.parentNode) anchor.parentNode.insertBefore(bar, anchor);
+    else document.body.appendChild(bar);
+    var lb = document.getElementById("dbLeaveBtn");
+    if(lb) lb.addEventListener("click", function(){ dbLeave(); });
+  }catch(e){}
+}
+function dbHideEl(el){ if(el) el.style.display = "none"; }
+function dbShowEl(el){ if(el) el.style.display = ""; }
+function dbEnterFriend(){
+  dbFriend = true;
+  try{ document.body.classList.add("db-friend"); }catch(e){}
+  dbEnsureDuelBar();
+  mode = "2p";
+  try{
+    var nr = document.getElementById("newRoundBtn"); if(nr && nr.parentNode) dbHideEl(nr.parentNode); else dbHideEl(nr);
+    var rb = document.getElementById("restartBtn"); dbHideEl(rb);
+    var m2 = document.getElementById("mode2p"); if(m2 && m2.parentNode) dbHideEl(m2.parentNode); else dbHideEl(m2);
+    var mc = document.getElementById("modeCpu"); dbHideEl(mc);
+    dbHideEl(document.getElementById("sizeRow"));
+    dbHideEl(document.getElementById("diffRow"));
+    var note = document.querySelector(".rail-settings .note"); dbHideEl(note);
+    dbHideEl(document.querySelector(".rail-settings")); /* the whole settings section is empty once mode/size/diff are hidden */
+    var sub = document.querySelector(".sub"); if(sub) sub.textContent = "Duel — most boxes wins";
+    /* "Rounds won" is a lifetime solo record — hide it in a duel (one round decides). */
+    var card = document.querySelector(".gv-left .card");
+    if(card){
+      var kids = card.children;
+      for(var i = 0; i < kids.length; i++){
+        if(kids[i].textContent && kids[i].textContent.trim() === "Rounds won"){
+          dbHideEl(kids[i]);
+          if(kids[i+1]) dbHideEl(kids[i+1]);
+          if(kids[i-1] && kids[i-1].tagName === "HR") dbHideEl(kids[i-1]);
+        }
+      }
+    }
+  }catch(e){}
+  dbRenderDuelChrome();
+}
+function dbRelabelBoxes(){
+  /* The "Boxes this round" labels are bare text nodes ("Player 1"/"Player 2")
+     in front of #box1/#box2 — set them directly so the swap is idempotent
+     even when the opponent's live name refreshes later. */
+  try{
+    var me = dbMyPlayer();
+    var opp = dbOppShortName();
+    var b1 = document.getElementById("box1"), b2 = document.getElementById("box2");
+    if(b1 && b1.parentNode && b1.parentNode.childNodes[0]) b1.parentNode.childNodes[0].nodeValue = me === 1 ? "You" : opp;
+    if(b2 && b2.parentNode && b2.parentNode.childNodes[0]) b2.parentNode.childNodes[0].nodeValue = me === 2 ? "You" : opp;
+  }catch(e){}
+}
+function dbRenderDuelChrome(){
+  if(!dbFriend) return;
+  try{
+    var me = dbUid(), oppName = dbOppName(dbMatch);
+    var bar = document.getElementById("dbDuelBar");
+    if(bar){
+      bar.style.display = "";
+      var vs = document.getElementById("dbDuelVs");
+      if(vs) vs.textContent = "👥 Duel vs " + oppName;
+      var turn = document.getElementById("dbDuelTurn");
+      if(turn){
+        if(!dbMatch) turn.textContent = "";
+        else if(dbMatch.status === "waiting") turn.textContent = dbMatch.bUid === me ? "Your move — accept to start" : "Waiting for " + oppName + " to accept…";
+        else if(dbMatch.status === "playing") turn.textContent = dbMatch.turn === me ? "Your turn" : oppName + "'s turn";
+        else if(dbMatch.status === "won") turn.textContent = (dbMatch.winner === me ? "You win!" : oppName + " wins");
+        else if(dbMatch.status === "draw") turn.textContent = "🤝 A draw!";
+        else turn.textContent = dbMatch.status;
+      }
+    }
+    var sub = document.querySelector(".sub");
+    if(sub) sub.textContent = "Duel vs " + oppName + " — most boxes wins";
+    dbRelabelBoxes();
+    var nr = document.getElementById("newRoundBtn"); if(nr && nr.parentNode) dbHideEl(nr.parentNode); else dbHideEl(nr);
+    var rb = document.getElementById("restartBtn"); dbHideEl(rb);
+    var m2 = document.getElementById("mode2p"); if(m2 && m2.parentNode) dbHideEl(m2.parentNode); else dbHideEl(m2);
+    var mc = document.getElementById("modeCpu"); dbHideEl(mc);
+    dbHideEl(document.getElementById("sizeRow"));
+    dbHideEl(document.getElementById("diffRow"));
+    dbHideEl(document.querySelector(".rail-settings"));
+  }catch(e){}
+}
+function dbRestoreSoloChrome(){
+  try{
+    var nr = document.getElementById("newRoundBtn"); if(nr && nr.parentNode) dbShowEl(nr.parentNode); else dbShowEl(nr);
+    var rb = document.getElementById("restartBtn"); dbShowEl(rb);
+    var m2 = document.getElementById("mode2p"); if(m2 && m2.parentNode) dbShowEl(m2.parentNode); else dbShowEl(m2);
+    var mc = document.getElementById("modeCpu"); dbShowEl(mc);
+    dbShowEl(document.getElementById("sizeRow"));
+    var note = document.querySelector(".rail-settings .note"); dbShowEl(note);
+    dbShowEl(document.querySelector(".rail-settings"));
+    var sub = document.querySelector(".sub"); if(sub) sub.textContent = "Pass and play or play the computer";
+    var card = document.querySelector(".gv-left .card");
+    if(card){
+      var kids = card.children;
+      for(var i = 0; i < kids.length; i++){
+        if(kids[i].textContent && kids[i].textContent.trim() === "Rounds won"){
+          dbShowEl(kids[i]);
+          if(kids[i+1]) dbShowEl(kids[i+1]);
+          if(kids[i-1] && kids[i-1].tagName === "HR") dbShowEl(kids[i-1]);
+        }
+      }
+    }
+    var b1 = document.getElementById("box1"), b2 = document.getElementById("box2");
+    if(b1 && b1.parentNode && b1.parentNode.childNodes[0]) b1.parentNode.childNodes[0].nodeValue = "Player 1";
+    if(b2 && b2.parentNode && b2.parentNode.childNodes[0]) b2.parentNode.childNodes[0].nodeValue = "Player 2";
+  }catch(e){}
+}
+function dbRestoreSolo(){
+  dbStopPoll(); dbMatch = null; dbMid = null; dbContext = null;
+  dbSeenMoves = -1; dbSeenUpdated = -1; dbLastEdge = null;
+  dbFriend = false;
+  try{ localStorage.removeItem(DB_LS_MATCH); }catch(e){}
+  try{ document.body.classList.remove("db-friend"); }catch(e){}
+  try{ var bar = document.getElementById("dbDuelBar"); if(bar) bar.style.display = "none"; }catch(e){}
+  dbRestoreSoloChrome();
+  try{ loadSettings(); DOTS = boardSize + 1; }catch(e){}
+  try{ mode = (localStorage.getItem("holos-arcade-dots-and-boxes-mode") === "solo") ? "cpu" : "2p"; }catch(e){ mode = "2p"; }
+  hideMatchBanner();
+  newRound();
+}
+
+/* ---- entry points + boot ---- */
+function dbOpenMatch(mid){
+  if(!mid) return Promise.resolve(false);
+  dbContext = {kind: "match"};
+  return dbJoinMatch(mid);
+}
+function dbOpenChallenge(o){
+  dbContext = {kind: "challenge", uid: o.uid, name: o.name || "a friend"};
+  if(o.mid) return dbOpenMatch(o.mid);
+  dbSay("Challenge ready — pick a friend in the Arcade to send it.");
+  return Promise.resolve(false);
+}
+function dbOpenRematch(d){
+  dbContext = {kind: "rematch", rematchOf: d.rematchOf, firstUid: d.firstUid || null, oppUid: d.oppUid, oppName: d.oppName};
+  if(d.mid) return dbOpenMatch(d.mid);
+  return Promise.resolve(false);
+}
+function dbBoot(){
+  function post(msg){ try{ if(window.parent && window.parent !== window) window.parent.postMessage(msg, "*"); }catch(e){} }
+  post({type: "holo-db-ready", game: DB_GAME, mid: dbMid || null});
+  window.addEventListener("message", function(ev){
+    var d = ev && ev.data;
+    if(!d || typeof d !== "object") return;
+    if(d.type === "holo-db-match" && d.mid) dbOpenMatch(d.mid);
+    else if(d.type === "holo-db-challenge" && d.uid) dbOpenChallenge({uid: d.uid, name: d.name || "a friend", mid: d.mid || null});
+    else if(d.type === "holo-db-rematch" && d.rematchOf) dbOpenRematch(d);
+  });
+  dbRefreshMyName();
+  var q = new URLSearchParams(location.search || "");
+  var mid = q.get("match");
+  if(mid){ dbOpenMatch(mid); return; }
+  var stored = null;
+  try{ stored = localStorage.getItem(DB_LS_MATCH); }catch(e){}
+  if(stored) dbOpenMatch(stored);
+}
+window.holoDotsAndBoxes = {
+  isFriend: dbIsFriend,
+  openMatch: dbOpenMatch,
+  openChallenge: dbOpenChallenge,
+  openRematch: dbOpenRematch,
+  accept: dbAccept,
+  leave: dbLeave,
+  rematch: function(){ dbSay("Rematch from the Rooms page — the rematch alternates who draws first."); return Promise.resolve(false); },
+  setAuth: function(a){ try{ localStorage.setItem(DB_AUTH_KEY, JSON.stringify(a)); }catch(e){} },
+  setMatch: function(mid, m){ dbMid = mid; dbMatch = m; dbMatchList[mid] = m; dbSeenMoves = m.moves || 0; dbSeenUpdated = m.updatedAt || -1; },
+  state: function(){ return dbMatch ? dbMatch.state : null; },
+  matchId: function(){ return dbMid; },
+  serialize: function(){ return dbSerialize(); },
+  applyState: dbApplyState,
+  pollNow: dbPollTick,
+  publish: dbPublish
+};
+dbBoot();
+</script>
+
 </body>
 </html>
