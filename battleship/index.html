@@ -1565,6 +1565,13 @@ function renderAll(){
   /* tray */
   renderTray();
   $("startBtn").disabled = !allPlaced(G.player);
+  /* BATTLESHIP-START-BATTLE-FIX-2026-11-29: the overlay's Start button
+     used to stay live after a ship was picked back up — the overlay said
+     all five were placed while only four were, and Start returned
+     silently (the dead button). Keep the overlay and its button in sync
+     with allPlaced: hide the overlay and grey the button out. */
+  var sbb = $("startBattleBtn"); if(sbb) sbb.disabled = !allPlaced(G.player);
+  if(G.phase==="placement" && !allPlaced(G.player)){ try{ $("fleetReadyOverlay").hidden = true; }catch(e){} }
   /* BATTLESHIP-WALKTHROUGH-2026-11-25 (Holo 22:50): when the LAST ship is
      placed, offer Replace ships OR Start battle — once per placement. */
   if(G.phase==="placement" && allPlaced(G.player) && !choiceShown){
@@ -1713,7 +1720,9 @@ $("fleetReadyAdjust").addEventListener("click", function(){
   setMsg("Fleet ready, Captain!", "Tap Start battle when you're happy with your formation.");
 });
 function startBattle(){
-  if(!allPlaced(G.player)) return;
+  /* BS-START-FIX: the silent return was the dead button — say why
+     instead of doing nothing. */
+  if(!allPlaced(G.player)){ bsToast("Place all five ships first."); return; }
   /* BATTLESHIP-DUEL-2026-11-26: in a duel the overlay's Start button
      sends the challenge / accepts it — the battle itself begins only
      when the match row exists (challenge) or flips to playing (accept),
@@ -2325,13 +2334,19 @@ window.addEventListener("resize", function(){ if(tourIdx>=0) showTourStep(tourId
     /* one fetch, no internal retry (Pool pfApi): a failed publish must
        surface as null so bsPublishTurn's own 3-attempt retry counts
        real attempts — an internal retry would double-consume them. */
-    return bsFreshToken().then(function(tok){
+    /* BS-START-FIX: 15s timeout — a stalled fetch used to leave bsBusy
+       set forever, so the next Start tap was swallowed and the button
+       looked dead. A timeout surfaces as null, exactly like any other
+       failed publish, so bsBusy clears and a retry works. */
+    var call = bsFreshToken().then(function(tok){
       if(!tok) return null;
       return fetch(FB_RTDB + path + "?auth=" + encodeURIComponent(tok), {
         method: method, headers: { "Content-Type": "application/json" },
         body: body ? JSON.stringify(body) : undefined
       }).then(function(r){ return r.ok ? r.json() : null; }).catch(function(){ return null; });
     }).catch(function(){ return null; });
+    var timeout = new Promise(function(resolve){ setTimeout(function(){ resolve(null); }, 15000); });
+    return Promise.race([call, timeout]);
   }
   function bsToast(msg){ try{ setMsg(msg, ""); }catch(e){} }
   function bsNeedUpdate(){
@@ -2432,11 +2447,18 @@ window.addEventListener("resize", function(){ if(tourIdx>=0) showTourStep(tourId
   /* ---- create / accept / publish (BS-4, BS-5) ---- */
   function bsChallenge(uid, name, firstUid, opts){
     var me = bsUid();
-    if(!me || !uid || uid === me || !allPlaced(G.player) || bsBusy) return Promise.resolve(false);
+    /* BS-START-FIX: the combined silent guard below used to look like
+       a dead Start button — each case now says why (the uid cases are
+       genuinely impossible from the overlay, so they stay quiet). */
+    if(!me){ bsToast("Sign in to send the challenge."); return Promise.resolve(false); }
+    if(!uid || uid === me) return Promise.resolve(false);
+    if(!allPlaced(G.player)){ bsToast("Place all five ships first."); return Promise.resolve(false); }
+    if(bsBusy){ bsToast("Already sending — one moment…"); return Promise.resolve(false); }
     /* Place-first: the match row carries my complete fleet in state —
        never an empty hub-side row (that path is DENIED by the live
        rules; the Darcarma Pool failure, 2026-11-26 21:55–22:03). */
     bsBusy = true;
+    bsToast("Sending challenge…");
     var now = Date.now();
     var first = firstUid || uid; // accepter-first (Holo 17:39); rematch passes the finished oUid
     var other = first === me ? uid : me;
@@ -2455,17 +2477,28 @@ window.addEventListener("resize", function(){ if(tourIdx>=0) showTourStep(tourId
     };
     var mid = null;
     return bsApi("POST", "/turnMatches.json", row).then(function(res){
-      if(!res || !res.name) return null;
+      /* BS-START-FIX: only a created match (res.name) continues the
+         chain — a failed POST used to fall through and flip the game
+         to a phantom battle with bsMid null. Throwing here lands in
+         the .catch below: bsBusy clears, the failure toast shows, and
+         the game stays in placement so the player can retry. */
+      if(!res || !res.name) throw new Error("bs-challenge-create-failed");
       mid = res.name;
       return bsApi("PUT", "/turnMatchesIndex/" + me + "/" + mid + ".json", { game: "battleship", updatedAt: now });
     }).then(function(ok){
       if(!ok && ok !== false) return null;
       return bsApi("PUT", "/turnMatchesIndex/" + uid + "/" + mid + ".json", { game: "battleship", updatedAt: now });
     }).then(function(){
-      return bsApi("POST", "/dmInbox/" + uid + "/msgs.json", {
-        kind: "turn-invite", from: me, to: uid, game: "battleship", matchId: mid,
-        text: bsMyName() + " challenged you to Battleship.", link: "game:battleship?match=" + mid,
-        at: Date.now(), read: false
+      /* BS-START-FIX: the invite rides the notifications path now —
+         /dmInbox/<uid>/msgs.json has no live R3 rule, so the invite
+         was denied and the opponent was never told. Same shape as the
+         hub's sendNotice (and Cribbage's cbNotice): type turn-invite,
+         title <=120, body <=600, createdAt, read:false. */
+      return bsApi("POST", "/users/" + encodeURIComponent(uid) + "/notifications.json", {
+        type: "turn-invite", title: "Battleship duel",
+        body: bsMyName() + " challenged you to Battleship.",
+        link: "game:battleship?match=" + mid,
+        fromName: bsMyName(), fromUid: me, createdAt: Date.now(), read: false
       });
     }).then(function(){
       bsMid = mid; bsMatch = row;
@@ -2665,7 +2698,7 @@ window.addEventListener("resize", function(){ if(tourIdx>=0) showTourStep(tourId
     else btn.textContent = "▶ Start battle";
   }
   function bsStartBattleFromOverlay(){
-    if(!allPlaced(G.player)) return;
+    if(!allPlaced(G.player)){ bsToast("Place all five ships first."); return; }
     if(!bsContext) return;
     if(bsContext.kind === "challenge" || bsContext.kind === "rematch"){
       bsChallenge(bsContext.uid, bsContext.name, bsContext.firstUid || null, bsContext.opts || null);
