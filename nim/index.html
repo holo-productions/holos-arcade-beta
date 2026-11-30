@@ -500,6 +500,7 @@ a{color:var(--ha-cyan)}
     starter: 1,
     round: 1,
     over: false,
+    winner: null, /* NIM-DUEL: round winner (player number) — read by the duel layer when serializing */
     selectedPile: -1,
     scores: { p1: 0, p2: 0 },
     passPending: false,
@@ -620,6 +621,7 @@ a{color:var(--ha-cyan)}
   }
 
   function playerLabel(player) {
+    if (typeof nimIsFriend === "function" && nimIsFriend()) { return (typeof nimPlayerName === "function") ? nimPlayerName(player) : ("Player " + player); } /* NIM-DUEL: You / opponent name in a duel */
     if (state.mode === "cpu") {
       return player === 1 ? "You" : "Computer";
     }
@@ -629,6 +631,7 @@ a{color:var(--ha-cyan)}
   function renderScores() {
     $("scoreP1").textContent = String(state.scores.p1);
     $("scoreP2").textContent = String(state.scores.p2);
+    if (typeof nimIsFriend === "function" && nimIsFriend()) { if (typeof nimNameForPlayer === "function") { $("nameP1").textContent = nimNameForPlayer(1); $("nameP2").textContent = nimNameForPlayer(2); } return; } /* NIM-DUEL: score boxes show the two duelists' code names */
     if (state.mode === "cpu") {
       $("nameP1").textContent = "You";
       $("nameP2").textContent = "Computer";
@@ -652,7 +655,7 @@ a{color:var(--ha-cyan)}
 
   function renderPiles() {
     pilesEl.innerHTML = "";
-    var locked = state.over || state.passPending || state.cpuThinking;
+    var locked = state.over || state.passPending || state.cpuThinking || (typeof nimIsFriend === "function" && nimIsFriend() && typeof nimMyPlayer === "function" && state.turn !== nimMyPlayer()); /* NIM-DUEL: piles lock when it is the opponent's turn */
     var cpuTurn = state.mode === "cpu" && state.turn === 2;
     for (var i = 0; i < state.piles.length; i++) {
       (function (idx) {
@@ -694,7 +697,7 @@ a{color:var(--ha-cyan)}
     }
     var removeWrap = $("removeWrap");
     var removeRow = $("removeRow");
-    if (state.selectedPile >= 0 && !state.over && !state.passPending && !cpuTurn) {
+    if (state.selectedPile >= 0 && !state.over && !state.passPending && !cpuTurn && !(typeof nimIsFriend === "function" && nimIsFriend() && typeof nimMyPlayer === "function" && state.turn !== nimMyPlayer())) { /* NIM-DUEL: no remove buttons on the opponent's turn */
       removeWrap.classList.remove("hidden");
       removeRow.innerHTML = "";
       var max = state.piles[state.selectedPile];
@@ -723,6 +726,7 @@ a{color:var(--ha-cyan)}
 
   function selectPile(idx) {
     if (state.over || state.passPending || state.cpuThinking) { return; }
+    if (typeof nimIsFriend === "function" && nimIsFriend() && typeof nimMyPlayer === "function" && state.turn !== nimMyPlayer()) { return; } /* NIM-DUEL: not your turn */
     if (state.mode === "cpu" && state.turn === 2) { return; }
     if (state.piles[idx] <= 0) { return; }
     state.selectedPile = idx;
@@ -731,8 +735,10 @@ a{color:var(--ha-cyan)}
   }
 
   function startRound(keepStarter) {
+    if (typeof nimIsFriend === "function" && nimIsFriend()) { return; } /* NIM-DUEL: a duel round never restarts locally — rematch goes through the hub */
     state.piles = [START_PILES[0], START_PILES[1], START_PILES[2]];
     state.over = false;
+    state.winner = null;
     state.selectedPile = -1;
     state.passPending = false;
     state.cpuThinking = false;
@@ -759,9 +765,10 @@ a{color:var(--ha-cyan)}
     } else {
       winner = lastMover;
     }
+    state.winner = winner; /* NIM-DUEL: recorded for the duel layer (serializes winnerUid) */
     if (winner === 1) { state.scores.p1 += 1; }
     else { state.scores.p2 += 1; }
-    saveScores();
+    if (!(typeof nimIsFriend === "function" && nimIsFriend())) { saveScores(); } /* NIM-DUEL: a duel never touches the solo records (the in-memory score still shows 1-0) */
     renderPiles();
     $("winText").textContent = playerLabel(winner) + " wins";
     if (state.misere) {
@@ -776,6 +783,7 @@ a{color:var(--ha-cyan)}
 
   function doMove(pileIdx, removeCount) {
     if (state.over || state.passPending || state.cpuThinking) { return; }
+    if (typeof nimIsFriend === "function" && nimIsFriend() && typeof nimMyPlayer === "function" && state.turn !== nimMyPlayer()) { return; } /* NIM-DUEL: not your turn */
     if (pileIdx < 0 || pileIdx >= state.piles.length) { return; }
     if (removeCount < 1 || removeCount > state.piles[pileIdx]) { return; }
     var mover = state.turn;
@@ -784,16 +792,21 @@ a{color:var(--ha-cyan)}
     state.lastMoveText = playerLabel(mover) + " removed " + removeCount + " from " + PILE_NAMES[pileIdx] + ".";
     if (totalTokens(state.piles) === 0) {
       endRound(mover);
+      if (typeof nimOnGameOver === "function") nimOnGameOver(mover); /* NIM-DUEL: a duel win posts status 'won' */
       return;
     }
     state.turn = mover === 1 ? 2 : 1;
-    if (state.mode === "2p") {
+    if (state.mode === "2p" && !(typeof nimIsFriend === "function" && nimIsFriend())) {
       state.passPending = true;
       renderPiles();
       $("passText").textContent = "Pass the phone to " + playerLabel(state.turn);
       $("passSub").textContent = state.lastMoveText + " Tap below when ready.";
       statusText.textContent = "Pass the phone to " + playerLabel(state.turn) + ".";
       showOverlay("passOverlay");
+    } else if (state.mode === "2p") {
+      /* NIM-DUEL: no pass overlay — the opponent is on another device */
+      renderPiles();
+      statusText.textContent = "Waiting for " + playerLabel(state.turn) + ".";
     } else {
       renderPiles();
       if (state.turn === 2) {
@@ -803,9 +816,11 @@ a{color:var(--ha-cyan)}
       }
       maybeCpuMove();
     }
+    if (typeof nimAfterLocalMove === "function") nimAfterLocalMove(pileIdx, removeCount, mover); /* NIM-DUEL: a take posts the move */
   }
 
   function maybeCpuMove() {
+    if (typeof nimIsFriend === "function" && nimIsFriend()) { return; } /* NIM-DUEL: no AI in a duel — the opponent's move arrives by poll */
     if (state.mode !== "cpu" || state.over || state.turn !== 2) { return; }
     state.cpuThinking = true;
     renderPiles();
@@ -929,6 +944,51 @@ a{color:var(--ha-cyan)}
     });
   }
 
+  /* NIM-DUEL: bridge for the duel layer (appended script). Exposes the
+     local state so the layer can apply a posted match state, post local
+     moves, and restore solo afterwards. No behaviour change in solo. */
+  window.__nimBridge = {
+    get: function(){ return state; },
+    applyDuel: function(d){
+      state.piles = [d.piles[0], d.piles[1], d.piles[2]];
+      state.misere = !!d.misere;
+      state.turn = d.turn || 1;
+      state.over = !!d.over;
+      state.winner = d.winner || null;
+      state.selectedPile = -1;
+      state.passPending = false;
+      state.cpuThinking = false;
+      state.lastMoveText = d.lastMove || "";
+      if(d.scores){ state.scores = {p1: d.scores.p1 || 0, p2: d.scores.p2 || 0}; }
+      if(d.round) state.round = d.round;
+      hideOverlay("passOverlay");
+      if(!state.over){ hideOverlay("winOverlay"); }
+      renderPiles();
+    },
+    dealDuel: function(misere){
+      state.mode = "2p";
+      state.misere = !!misere;
+      state.piles = [START_PILES[0], START_PILES[1], START_PILES[2]];
+      state.over = false; state.winner = null; state.selectedPile = -1;
+      state.passPending = false; state.cpuThinking = false; state.lastMoveText = "";
+      state.turn = 1; state.starter = 1; state.round = 1;
+      state.scores = {p1: 0, p2: 0};
+      hideOverlay("winOverlay"); hideOverlay("passOverlay");
+      renderPiles();
+    },
+    render: function(){ renderPiles(); },
+    setStatus: function(t){ statusText.textContent = t; },
+    showWin: function(){ showOverlay("winOverlay"); },
+    hideWin: function(){ hideOverlay("winOverlay"); },
+    restoreSolo: function(){
+      loadScores();
+      state.winner = null;
+      state.mode = "2p";
+      state.misere = false;
+      try{ var mt = document.getElementById("misereToggle"); if(mt) mt.checked = false; }catch(e){}
+      startRound(true);
+    }
+  };
   loadScores();
   renderPiles();
   statusText.textContent = "Tap a pile to start your move.";
@@ -951,5 +1011,552 @@ a{color:var(--ha-cyan)}
   start.addEventListener('click',function(){if(p.parentNode)p.parentNode.removeChild(p);});
 }catch(e){}})();
 </script>
+<script>
+/* NIM-DUEL-2026-11-29 — turn-based Duel layer (Holo 2026-11-29 11:48).
+   Mirrors the Cribbage cb* layer + the Bowling bw* join: same RTDB shapes
+   (turnMatches + notice), same fail-soft pattern (api -> null on any failure;
+   callers toast, never claim success), same Pool pf* auth (the hub's FLAT
+   record {uid, idToken, refreshToken, email, exp} — NOT the Firebase-SDK
+   {user, token} shape; the Bowling bwFreshToken bug was exactly this).
+   Solo untouched: none of this runs unless nimFriend is true, which only the
+   match entry points below ever set. The local pass-and-play mode ("Passing
+   the phone") keeps working — it is the same 2p mode with no match attached.
+   Hub part (TURN_GAMES entry, handIntoNim, match view) + rules R4 (add 'nim'
+   to the turnMatches .validate state branch (a) + game list, like Cribbage)
+   are separate — until R4 publishes, duel creation / accept / moves are
+   denied by the live rules.
+
+   TURN STRUCTURE (a "move" = one take: 1..whole pile from ONE pile):
+   - The match is hub-created with state {phase:'setup', difficulty,
+     misere:false}. FIRST = ACCEPTER (Pool/Bowling pattern): the challenged
+     player moves first. Player 1 = accepter (xUid), Player 2 = challenger
+     (oUid). Piles always start 3-5-7.
+   - Accept is game-side (Battleship pattern): the accepter's client sets the
+     piles to 3-5-7 + flips status to 'playing' (bUid may flip
+     waiting->playing). No server dealing needed — the setup is fixed.
+   - Each take posts the FULL state + turn + moves+1 + a history line.
+     Poll 4s. 7-day lazy expiry. Leave duel PATCHes status:'left'.
+   - One round per match: the player who takes the last token WINS in normal
+     play, LOSES in Misere (the file's own rule, decided by state.misere).
+     The winner POSTs status:'won'. Rematch goes through the hub (Rooms /
+     match view) with firstUid alternation — the in-game Play-next-round
+     button is hidden in a duel, and New Round / Restart Scores are disabled.
+   - Difficulty is locked to the match (challenger picks in the pop-up,
+     default Normal) and recorded in state.difficulty; it has NO gameplay
+     effect in a duel — in the solo file it only sets the computer's blunder
+     rate (Easy 35% / Normal 10% / Hard 0%) and never changes the setup
+     (piles are always 3-5-7, no persisted difficulty key exists in solo).
+     Misere DOES change the rules, so it rides in state.misere (default
+     false; the hub can pass the challenger's pick later with no game change).
+   - The AI is a no-op in a duel (maybeCpuMove guards out; mode is forced
+     2p); moves come from the local player or the opponent's posted state.
+     No pass overlay in a duel — the opponent is on another device. */
+var NIM_GAME = "nim";
+var NIM_POLL_MS = 4000;
+var NIM_LS_MATCH = "nim_duel_match";
+var NIM_AUTH_KEY = "holos-firebase-auth";
+var NIM_RTDB = "https://holos-arcade-default-rtdb.firebaseio.com";
+var NIM_API_KEY = "AIzaSyB14R-XM3k7Nab5kgizi3joOK_pI-uK9Ak";
+var NIM_PILE_NAMES = ["Pile A", "Pile B", "Pile C"];
+var nimFriend = false;
+var nimMatch = null;
+var nimMid = null;
+var nimContext = null;
+var nimPollTimer = null;
+var nimSeenMoves = -1;
+var nimSeenUpdated = -1;
+var nimBusy = false;
+var nimLiveName = {};
+var nimMatchList = {};
+var nimLastPile = -1;
+var nimMyNameCache = null;
+
+function nimIsFriend(){ return !!nimFriend; }
+function nimAuth(){ try{ return JSON.parse(localStorage.getItem(NIM_AUTH_KEY) || "null"); }catch(e){ return null; } }
+function nimUid(){ var a = nimAuth(); return a ? (a.uid || null) : null; }
+function nimMyName(){
+  if(nimMyNameCache) return nimMyNameCache;
+  if(nimMatch){ var me = nimUid(); if(me === nimMatch.aUid && nimMatch.aName) return nimMatch.aName; if(me === nimMatch.bUid && nimMatch.bName) return nimMatch.bName; }
+  return "A player";
+}
+function nimRefreshMyName(){
+  var me = nimUid(); if(!me) return;
+  nimApi("GET", "/users/" + encodeURIComponent(me)).then(function(u){
+    if(u && (u.username || u.name)){ nimMyNameCache = String(u.username || u.name); }
+  });
+}
+function nimOppUid(m){ var me = nimUid(); return (m && m.aUid === me) ? m.bUid : (m ? m.aUid : null); }
+function nimOppName(m){
+  var opp = nimOppUid(m);
+  if(opp && nimLiveName[opp]) return nimLiveName[opp];
+  if(!m) return "your opponent";
+  var me = nimUid();
+  return (m.aUid === me) ? (m.bName || "your opponent") : (m.aName || "your opponent");
+}
+function nimOppShortName(){ return nimOppName(nimMatch); }
+function nimRefreshLiveName(uid){
+  if(!uid) return;
+  nimApi("GET", "/users/" + encodeURIComponent(uid)).then(function(u){
+    if(u && (u.username || u.name)){ nimLiveName[uid] = String(u.username || u.name); nimRenderDuelChrome(); }
+  });
+}
+function nimIsMyTurn(){ return !!(nimFriend && nimMatch && nimMatch.status === "playing" && nimMatch.turn === nimUid()); }
+function nimPlayerForUid(uid){ if(!nimMatch) return 1; return uid === nimMatch.xUid ? 1 : 2; }
+function nimUidForPlayer(p){ if(!nimMatch) return null; return p === 1 ? nimMatch.xUid : nimMatch.oUid; }
+function nimMyPlayer(){ return nimPlayerForUid(nimUid()); }
+function nimNameForPlayer(p){
+  var me = nimUid();
+  var uid = nimUidForPlayer(p);
+  if(uid === me) return nimMyName();
+  if(uid && nimLiveName[uid]) return nimLiveName[uid];
+  if(!nimMatch) return "Player " + p;
+  if(uid === nimMatch.aUid) return nimMatch.aName || ("Player " + p);
+  return nimMatch.bName || ("Player " + p);
+}
+function nimPlayerName(p){ return p === nimMyPlayer() ? "You" : nimOppName(nimMatch); }
+
+/* ---- auth + API (Pool pfAuth / pfFreshToken / pfApi — the FLAT record) ---- */
+function nimFreshToken(){
+  var a = nimAuth(); if(!a) return Promise.resolve(null);
+  if(a.exp && a.exp > Date.now() + 60000) return Promise.resolve(a.idToken);
+  if(!a.refreshToken) return Promise.resolve(null);
+  return fetch("https://securetoken.googleapis.com/v1/token?key=" + NIM_API_KEY, {method:"POST", headers:{"Content-Type":"application/x-www-form-urlencoded"}, body:"grant_type=refresh_token&refresh_token=" + encodeURIComponent(a.refreshToken)})
+    .then(function(r){ return r.json(); })
+    .then(function(j){ if(j && j.id_token){ a.idToken = j.id_token; a.refreshToken = j.refresh_token || a.refreshToken; a.exp = Date.now() + ((parseInt(j.expires_in, 10) || 3600) * 1000); try{ localStorage.setItem(NIM_AUTH_KEY, JSON.stringify(a)); }catch(e){} return a.idToken; } return null; })
+    .catch(function(){ return null; });
+}
+function nimApi(method, path, body){
+  return nimFreshToken().then(function(tok){
+    if(!tok) return null;
+    var opts = {method: method, headers: {"Content-Type":"application/json"}};
+    if(body !== undefined) opts.body = JSON.stringify(body);
+    return fetch(NIM_RTDB + path + ".json?auth=" + encodeURIComponent(tok), opts)
+      .then(function(r){ return r.ok ? r.json().catch(function(){ return true; }) : null; })
+      .catch(function(){ return null; });
+  }).catch(function(){ return null; });
+}
+function nimSay(msg){ try{ var b = window.__nimBridge; if(b) b.setStatus(msg); }catch(e){} }
+function nimNeedUpdate(){ nimSay("⚠️ That didn’t save — one more Arcade update is needed before this Duel will sync."); }
+function nimEsc(s){ return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+
+/* ---- serialize / apply (state shape — see report §2) ---- */
+function nimSerialize(){
+  var b = window.__nimBridge; if(!b) return null;
+  var s = b.get();
+  var xUid = nimMatch ? nimMatch.xUid : null, oUid = nimMatch ? nimMatch.oUid : null;
+  var scores = {};
+  if(xUid) scores[xUid] = (s.scores && s.scores.p1) || 0;
+  if(oUid) scores[oUid] = (s.scores && s.scores.p2) || 0;
+  var winner = s.over ? (s.winner || null) : null;
+  return {
+    phase: s.over ? "over" : "play",
+    piles: [s.piles[0], s.piles[1], s.piles[2]],
+    misere: !!s.misere,
+    difficulty: (nimMatch && nimMatch.state && nimMatch.state.difficulty) || "normal",
+    turnUid: nimUidForPlayer(s.turn),
+    turn: s.turn,
+    winnerUid: winner ? nimUidForPlayer(winner) : null,
+    winner: winner,
+    scores: scores,
+    lastMove: s.lastMoveText || "",
+    round: s.round || 1
+  };
+}
+function nimApplyState(st){
+  if(!st || typeof st !== "object") return;
+  var b = window.__nimBridge; if(!b) return;
+  var me = nimUid();
+  var xUid = nimMatch ? nimMatch.xUid : null, oUid = nimMatch ? nimMatch.oUid : null;
+  var turn = st.turn;
+  if(!turn) turn = st.turnUid ? nimPlayerForUid(st.turnUid) : 1;
+  var piles = (st.piles || [3, 5, 7]).slice(0, 3);
+  while(piles.length < 3) piles.push(0);
+  b.applyDuel({
+    piles: piles,
+    misere: !!st.misere,
+    turn: turn,
+    over: st.phase === "over",
+    winner: st.winner || null,
+    lastMove: st.lastMove || "",
+    round: st.round || 1,
+    scores: { p1: (st.scores && xUid && st.scores[xUid]) || 0, p2: (st.scores && oUid && st.scores[oUid]) || 0 }
+  });
+  nimRenderDuelChrome();
+  if(st.phase === "over"){ nimShowDuelEnd(); }
+  else if(nimIsMyTurn()){ b.setStatus("Your turn — tap a pile, then how many to remove."); }
+  else { b.setStatus("Waiting for " + nimOppName(nimMatch) + "…"); }
+}
+function nimNormalizeState(m){
+  if(!m.state || typeof m.state !== "object") m.state = {};
+  if(!m.state.phase) m.state.phase = "setup";
+  if(!m.state.difficulty) m.state.difficulty = "normal";
+  if(m.state.misere === undefined) m.state.misere = false;
+}
+
+/* ---- publish ---- */
+function nimBasePatch(){
+  var me = nimUid(), now = Date.now();
+  var b = window.__nimBridge, s = b ? b.get() : null;
+  return {
+    state: nimSerialize(),
+    turn: s ? nimUidForPlayer(s.turn) : (nimMatch ? nimMatch.turn : me),
+    status: "playing", winner: nimMatch ? (nimMatch.winner || null) : null,
+    lastMoveAt: now, lastMoveBy: me, lastMoveCell: nimLastPile,
+    history: ((nimMatch.history || []).slice(-19)), moves: (nimMatch.moves || 0) + 1, updatedAt: now
+  };
+}
+function nimApplyPatchLocally(patch){
+  nimMatch.state = patch.state; nimMatch.turn = patch.turn; nimMatch.status = patch.status;
+  nimMatch.winner = patch.winner; nimMatch.lastMoveAt = patch.lastMoveAt; nimMatch.lastMoveBy = patch.lastMoveBy;
+  nimMatch.lastMoveCell = patch.lastMoveCell; nimMatch.history = patch.history; nimMatch.moves = patch.moves;
+  nimMatch.updatedAt = patch.updatedAt;
+  nimSeenMoves = patch.moves; nimSeenUpdated = patch.updatedAt;
+  nimMatchList[nimMid] = nimMatch;
+}
+function nimPublish(patch, verb){
+  if(!nimMatch || !nimMid || nimBusy) return Promise.resolve(false);
+  if(verb) patch.history.push(verb);
+  nimBusy = true;
+  function attempt(n){
+    return nimApi("PATCH", "/turnMatches/" + encodeURIComponent(nimMid), patch).then(function(out){
+      if(out){ nimBusy = false; nimApplyPatchLocally(patch); return true; }
+      if(n > 1) return attempt(n - 1);
+      nimBusy = false; nimNeedUpdate(); return false;
+    }).catch(function(){ if(n > 1) return attempt(n - 1); nimBusy = false; nimNeedUpdate(); return false; });
+  }
+  return attempt(3);
+}
+/* Called from doMove (solo code) after a non-winning take. */
+function nimAfterLocalMove(pileIdx, removeCount, mover){
+  if(!nimFriend || !nimMatch || !nimMid) return;
+  if(nimMatch.status !== "playing") return;
+  var b = window.__nimBridge; if(!b) return;
+  var s = b.get();
+  if(s.over) return; // the win posts via nimOnGameOver instead
+  nimLastPile = pileIdx;
+  var patch = nimBasePatch();
+  var verb = nimMyName() + " removed " + removeCount + " from " + NIM_PILE_NAMES[pileIdx] + " (" + s.piles.join("-") + ")";
+  nimPublish(patch, verb).then(function(){ nimRenderDuelChrome(); }); // re-render: the bar's turn line must flip to the opponent once the post lands
+}
+/* Called from doMove (solo code) right after endRound on a winning take. */
+function nimOnGameOver(mover){
+  if(!nimFriend || !nimMatch || !nimMid) return;
+  var b = window.__nimBridge; if(!b) return;
+  var s = b.get();
+  if(!s.over) return;
+  var winner = s.winner;
+  var patch = nimBasePatch();
+  patch.status = "won";
+  patch.winner = winner ? nimUidForPlayer(winner) : null;
+  var wName = winner === nimMyPlayer() ? "You win" : nimOppName(nimMatch) + " wins";
+  nimPublish(patch, wName + " — " + (s.misere ? "last token loses (Misère)" : "last token taken") + " (" + s.piles.join("-") + ")").then(function(){ nimRenderDuelChrome(); });
+  nimShowDuelEnd();
+}
+
+/* ---- accept (game-side, Battleship model) ---- */
+function nimAccept(){
+  var me = nimUid();
+  if(!me || !nimMatch || nimMatch.status !== "waiting" || nimMatch.bUid !== me) return Promise.resolve(false);
+  if(nimBusy) return Promise.resolve(false);
+  var b = window.__nimBridge; if(!b) return Promise.resolve(false);
+  var misere = !!(nimMatch.state && nimMatch.state.misere);
+  // Player 1 is xUid: dealDuel sets turn = 1, so the first move goes to the
+  // row's xUid — in a fresh challenge that is me, in a rematch it may be the
+  // challenger (firstUid alternation).
+  var firstUid = (nimMatch.xUid || me);
+  b.dealDuel(misere);
+  var now = Date.now();
+  var patch = { state: nimSerialize(), status: "playing", turn: firstUid, updatedAt: now,
+    lastMoveAt: now, lastMoveBy: me, lastMoveCell: -1,
+    history: ((nimMatch.history || []).slice(-19)).concat(["accepted — piles 3-5-7" + (misere ? " (Misère: last token loses)" : "")]),
+    moves: (nimMatch.moves || 0) + 1 };
+  nimBusy = true;
+  return nimApi("PATCH", "/turnMatches/" + encodeURIComponent(nimMid), patch).then(function(out){
+    nimBusy = false;
+    if(!out){ nimNeedUpdate(); return false; }
+    nimApplyPatchLocally(patch);
+    nimStartPoll();
+    b.setStatus(firstUid === me
+      ? "Your move first — tap a pile, then how many to remove."
+      : nimOppName(nimMatch) + " moves first — wait for their take.");
+    b.render();
+    nimRenderDuelChrome();
+    return true;
+  }).catch(function(){ nimBusy = false; nimNeedUpdate(); return false; });
+}
+
+/* ---- join / poll / apply ---- */
+function nimJoinMatch(mid){
+  var me = nimUid();
+  if(!me){ nimSay("Sign in to the Arcade to play a duel — duels need your Arcade account."); return Promise.resolve(false); }
+  return nimApi("GET", "/turnMatches/" + encodeURIComponent(mid)).then(function(m){
+    if(!m || typeof m !== "object" || m.game !== NIM_GAME){ nimSay("⚠️ That duel couldn’t be found — it may have ended, or it isn’t yours."); return false; }
+    if(m.aUid !== me && m.bUid !== me){ nimSay("⚠️ That duel already started — only the two players can open it."); return false; }
+    nimNormalizeState(m);
+    if((m.status === "playing" || m.status === "waiting") && m.updatedAt && (Date.now() - m.updatedAt) > 7 * 86400000){
+      nimApi("PATCH", "/turnMatches/" + encodeURIComponent(mid), {status: "expired", updatedAt: Date.now()});
+      m.status = "expired";
+    }
+    if(m.status === "expired"){ nimSay("⏳ This duel expired — challenge again any time."); return false; }
+    if(m.status === "declined"){ nimSay("⚠️ This duel was declined."); return false; }
+    if(m.status === "left"){ nimSay("⚠️ This duel ended — a player left."); return false; }
+    nimMatchList[mid] = m; nimMid = mid; nimMatch = m;
+    nimSeenMoves = m.moves || 0; nimSeenUpdated = m.updatedAt || 0;
+    try{ localStorage.setItem(NIM_LS_MATCH, mid); }catch(e){}
+    nimEnterFriend();
+    nimRefreshMyName();
+    var b = window.__nimBridge;
+    if(m.status === "waiting"){
+      if(m.bUid === me){ return nimAccept(); }
+      if(b) b.dealDuel(!!(m.state && m.state.misere)); // preview piles (locked — it is the accepter's turn)
+      nimSay("Waiting for " + nimOppName(m) + " to accept…");
+      nimStartPoll();
+      return true;
+    }
+    if(m.state && (m.state.phase === "play" || m.state.phase === "over")) nimApplyState(m.state);
+    else if(b){ b.dealDuel(!!(m.state && m.state.misere)); }
+    if(m.status === "won"){ nimShowDuelEnd(); }
+    else { nimSay(nimIsMyTurn() ? "Your turn — tap a pile, then how many to remove." : ("Waiting for " + nimOppName(m) + "…")); }
+    nimRefreshLiveName(nimOppUid(m));
+    nimStartPoll();
+    if(b) b.render();
+    nimRenderDuelChrome();
+    return true;
+  });
+}
+function nimStartPoll(){ nimStopPoll(); nimPollTimer = setInterval(nimPollTick, NIM_POLL_MS); }
+function nimStopPoll(){ if(nimPollTimer){ clearInterval(nimPollTimer); nimPollTimer = null; } }
+function nimPollTick(){
+  if(!nimMatch || !nimMid) return;
+  if(document.hidden) return;
+  if(nimMatch.status !== "waiting" && nimMatch.status !== "playing") return;
+  nimApi("GET", "/turnMatches/" + encodeURIComponent(nimMid)).then(function(m){
+    if(!m || typeof m !== "object") return;
+    if(m.updatedAt === nimSeenUpdated && (m.moves || 0) === nimSeenMoves) return;
+    var wasStatus = nimMatch.status, wasTurn = nimMatch.turn;
+    nimNormalizeState(m);
+    nimMatch = m; nimSeenMoves = m.moves || 0; nimSeenUpdated = m.updatedAt || 0;
+    if((m.status === "playing" || m.status === "waiting") && m.updatedAt && (Date.now() - m.updatedAt) > 7 * 86400000){
+      nimApi("PATCH", "/turnMatches/" + encodeURIComponent(nimMid), {status: "expired", updatedAt: Date.now()});
+      m.status = "expired";
+    }
+    if(m.status === "won"){ nimApplyMatch(m); nimShowDuelEnd(); return; }
+    if(m.status === "left" || m.status === "declined"){
+      nimSay(nimOppName(m) + " " + (m.status === "left" ? "left the duel." : "declined the duel."));
+      nimStopPoll(); nimRestoreSolo(); return;
+    }
+    if(m.status === "expired"){ nimSay("⏳ This duel expired — challenge again any time."); nimStopPoll(); nimRestoreSolo(); return; }
+    if(m.status === "playing" && wasStatus === "waiting"){
+      nimSay(nimOppName(m) + " accepted! " + (m.turn === nimUid() ? "Your move first — tap a pile." : "They move first — watch the piles."));
+    }
+    if(m.status === "playing" && m.turn === nimUid() && wasTurn !== nimUid()) nimSay("Your turn — tap a pile, then how many to remove.");
+    nimApplyMatch(m);
+  });
+}
+function nimApplyMatch(m){
+  if(!nimMatch) return;
+  if(m.state && (m.state.phase === "play" || m.state.phase === "over")) nimApplyState(m.state);
+  var b = window.__nimBridge; if(b) b.render();
+  nimRenderDuelChrome();
+}
+function nimTurnHint(){ return "tap a pile, then how many to remove."; }
+function nimShowDuelEnd(){
+  try{
+    var b = window.__nimBridge; if(!b) return;
+    var s = b.get();
+    var me = nimUid();
+    var winnerUid = (nimMatch && nimMatch.winner) || (nimMatch && nimMatch.state && nimMatch.state.winnerUid) || null;
+    var iWon = winnerUid ? winnerUid === me : (s.winner === nimMyPlayer());
+    var wName = iWon ? "You" : nimOppName(nimMatch);
+    var winTitle = document.getElementById("winTitle");
+    var winText = document.getElementById("winText");
+    var winSub = document.getElementById("winSub");
+    if(winTitle) winTitle.textContent = "Duel over";
+    if(winText) winText.textContent = iWon ? "You win the duel!" : wName + " wins the duel";
+    if(winSub) winSub.textContent = (s.misere ? "Misère: the last token loses. " : "Last token taken. ") + "Rematch from the Rooms page — the rematch alternates who moves first.";
+    var next = document.getElementById("btnWinNext"); if(next) next.style.display = "none";
+    b.showWin();
+    b.setStatus(iWon ? "You win the duel!" : wName + " wins the duel.");
+    nimRenderDuelChrome();
+  }catch(e){}
+}
+
+/* Notices use the Pool pfNotice path — POST /users/<uid>/notifications with
+   a type-'turn' notice (the hub pops it
+   bottom-right + lists it in Inbox; 'turn' is already in the R3
+   notifications allow-list: hasChildren type/title/body/createdAt, title
+   ≤120, body ≤600). The old /dmInbox/<uid>/msgs path is a TOP-LEVEL
+   /dmInbox node — live R3 has NO top-level /dmInbox rule (the only
+   dmInbox rule is nested under users/$uid/dmInbox/$threadId, with a
+   validate expecting withUid/withName/lastMessageAt/unread), so those
+   writes were DENIED live; the jsdom probes only "proved" them because
+   the mock RTDB does not enforce rules. Mirrors Gomoku gmkNotice. */
+function nimNotice(toUid, notice){
+  if(!toUid || !notice) return Promise.resolve(null);
+  var body = {type: String(notice.type || "turn").slice(0, 40), title: String(notice.title || "").slice(0, 120), body: String(notice.body || "").slice(0, 600), createdAt: Date.now(), read: false};
+  if(notice.link) body.link = String(notice.link).slice(0, 120);
+  if(notice.fromName) body.fromName = String(notice.fromName).slice(0, 60);
+  if(notice.fromUid) body.fromUid = String(notice.fromUid).slice(0, 80);
+  return nimApi("POST", "/users/" + encodeURIComponent(toUid) + "/notifications", body);
+}
+
+/* ---- leave ---- */
+function nimLeave(){
+  if(!nimMatch || !nimMid) return Promise.resolve(false);
+  var me = nimUid();
+  var m = nimMatch, mid = nimMid;
+  if(m.status !== "playing" && m.status !== "waiting"){ nimRestoreSolo(); return Promise.resolve(true); }
+  return nimApi("PATCH", "/turnMatches/" + encodeURIComponent(mid), {status: "left", winner: null, updatedAt: Date.now()}).then(function(r){
+    if(r === null){ nimSay("⚠️ That did not save — the new rules publish is still pending. Try again in a moment."); return false; }
+    var opp = nimOppUid(m);
+    /* Fire-and-forget: a failed notice must not block the Leave (the PATCH
+       above already landed and the solo restore below runs regardless). */
+    nimNotice(opp, {type: "turn", title: nimMyName() + " left your Nim duel", body: nimMyName() + " left your Nim duel (nim, match " + mid + "). Open it here: game:nim?match=" + mid, link: "game:nim?match=" + mid, fromName: nimMyName(), fromUid: me});
+    nimRestoreSolo();
+    nimSay("You left the duel.");
+    return true;
+  });
+}
+
+/* ---- duel chrome ---- */
+function nimEnsureDuelBar(){
+  try{
+    if(document.getElementById("nimDuelBar")) return;
+    var st = document.createElement("style");
+    st.textContent = ".nim-duelbar{background:#241533;border:2px solid #ff6ec7;border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:15px}.nim-duel-line{display:flex;justify-content:space-between;gap:4px 8px;align-items:baseline;flex-wrap:wrap}.nim-duel-line strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nim-duel-turn{color:#4cc9f0;font-weight:bold;white-space:nowrap}.nim-duel-actions{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.nim-duel-actions .btn{flex:1;min-height:44px;font-size:14px}body.nim-friend #mode2p:disabled,body.nim-friend #modeCpu:disabled,body.nim-friend #btnNewRound:disabled,body.nim-friend #btnRestart:disabled{opacity:.45}";
+    document.head.appendChild(st);
+    var bar = document.createElement("div");
+    bar.className = "nim-duelbar"; bar.id = "nimDuelBar"; bar.style.display = "none";
+    bar.innerHTML = '<div class="nim-duel-line"><strong id="nimDuelVs">👥 Duel</strong><span class="nim-duel-turn" id="nimDuelTurn"></span></div><div class="nim-duel-actions"><button class="btn" id="nimLeaveBtn" type="button">🚪 Leave duel</button></div>';
+    var pilesPanel = document.querySelector('.panel[aria-label="Nim piles"]');
+    if(pilesPanel && pilesPanel.parentNode) pilesPanel.parentNode.insertBefore(bar, pilesPanel);
+    else document.body.appendChild(bar);
+    var lb = document.getElementById("nimLeaveBtn");
+    if(lb) lb.addEventListener("click", function(){ nimLeave(); });
+  }catch(e){}
+}
+function nimEnterFriend(){
+  nimFriend = true;
+  try{ document.body.classList.add("nim-friend"); }catch(e){}
+  nimEnsureDuelBar();
+  try{
+    var ids = ["mode2p", "modeCpu", "difficulty", "misereToggle", "btnNewRound", "btnRestart"];
+    ids.forEach(function(id){ var el = document.getElementById(id); if(el) el.disabled = true; });
+    var next = document.getElementById("btnWinNext"); if(next) next.style.display = "none";
+  }catch(e){}
+  nimRenderDuelChrome();
+}
+function nimRenderDuelChrome(){
+  if(!nimFriend) return;
+  try{
+    var me = nimUid(), oppName = nimOppName(nimMatch);
+    var bar = document.getElementById("nimDuelBar");
+    if(bar){
+      bar.style.display = "";
+      var vs = document.getElementById("nimDuelVs");
+      if(vs) vs.textContent = "👥 Duel vs " + oppName;
+      var turn = document.getElementById("nimDuelTurn");
+      if(turn){
+        if(!nimMatch) turn.textContent = "";
+        else if(nimMatch.status === "waiting") turn.textContent = nimMatch.bUid === me ? "Your move first — accept to start" : "Waiting for " + oppName + " to accept…";
+        else if(nimMatch.status === "playing") turn.textContent = nimMatch.turn === me ? "Your turn" : oppName + "'s turn";
+        else if(nimMatch.status === "won") turn.textContent = (nimMatch.winner === me ? "You win!" : oppName + " wins");
+        else turn.textContent = nimMatch.status;
+      }
+    }
+    var sub = document.querySelector(".subtitle");
+    if(sub) sub.textContent = "Duel vs " + oppName + " — take the last token to win" + ((nimMatch && nimMatch.state && nimMatch.state.misere) ? " (Misère: last token loses)" : "");
+    var scoreLabel = document.querySelector('.panel[aria-label="Scores"] .label');
+    if(scoreLabel) scoreLabel.textContent = "Score — this duel";
+    var b = window.__nimBridge;
+    if(b){
+      var s = b.get();
+      var mt = document.getElementById("misereToggle"); if(mt) mt.checked = !!s.misere;
+      var df = document.getElementById("difficulty"); if(df && nimMatch && nimMatch.state && nimMatch.state.difficulty) df.value = nimMatch.state.difficulty;
+    }
+    var diff = (nimMatch && nimMatch.state && nimMatch.state.difficulty) || "normal";
+    var df2 = document.getElementById("difficulty"); if(df2) df2.title = "Difficulty is locked to this duel (" + diff + ")";
+    var next = document.getElementById("btnWinNext"); if(next) next.style.display = "none";
+    if(b) b.render();
+  }catch(e){}
+}
+function nimRestoreSoloChrome(){
+  try{
+    var ids = ["mode2p", "modeCpu", "difficulty", "misereToggle", "btnNewRound", "btnRestart"];
+    ids.forEach(function(id){ var el = document.getElementById(id); if(el) el.disabled = false; });
+    var next = document.getElementById("btnWinNext"); if(next) next.style.display = "";
+    var df = document.getElementById("difficulty"); if(df) df.title = "";
+    var sub = document.querySelector(".subtitle");
+    if(sub) sub.textContent = "Take the last token - Pass and Play";
+    var scoreLabel = document.querySelector('.panel[aria-label="Scores"] .label');
+    if(scoreLabel) scoreLabel.textContent = "Score - saved on this device";
+  }catch(e){}
+}
+function nimRestoreSolo(){
+  nimStopPoll(); nimMatch = null; nimMid = null; nimContext = null;
+  nimSeenMoves = -1; nimSeenUpdated = -1;
+  nimFriend = false;
+  try{ localStorage.removeItem(NIM_LS_MATCH); }catch(e){}
+  try{ document.body.classList.remove("nim-friend"); }catch(e){}
+  try{ var bar = document.getElementById("nimDuelBar"); if(bar) bar.style.display = "none"; }catch(e){}
+  nimRestoreSoloChrome();
+  var b = window.__nimBridge; if(b) b.restoreSolo();
+}
+
+/* ---- entry points + boot ---- */
+function nimOpenMatch(mid){
+  if(!mid) return Promise.resolve(false);
+  nimContext = {kind: "match"};
+  return nimJoinMatch(mid);
+}
+function nimOpenChallenge(o){
+  nimContext = {kind: "challenge", uid: o.uid, name: o.name || "a friend"};
+  if(o.mid) return nimOpenMatch(o.mid);
+  nimSay("Challenge ready — pick a friend in the Arcade to send it.");
+  return Promise.resolve(false);
+}
+function nimOpenRematch(d){
+  nimContext = {kind: "rematch", rematchOf: d.rematchOf, firstUid: d.firstUid || null, oppUid: d.oppUid, oppName: d.oppName};
+  if(d.mid) return nimOpenMatch(d.mid);
+  return Promise.resolve(false);
+}
+function nimBoot(){
+  function post(msg){ try{ if(window.parent && window.parent !== window) window.parent.postMessage(msg, "*"); }catch(e){} }
+  post({type: "holo-nim-ready", game: NIM_GAME, mid: nimMid || null});
+  window.addEventListener("message", function(ev){
+    var d = ev && ev.data;
+    if(!d || typeof d !== "object") return;
+    if(d.type === "holo-nim-match" && d.mid) nimOpenMatch(d.mid);
+    else if(d.type === "holo-nim-challenge" && d.uid) nimOpenChallenge({uid: d.uid, name: d.name || "a friend", mid: d.mid || null});
+    else if(d.type === "holo-nim-rematch" && d.rematchOf) nimOpenRematch(d);
+  });
+  nimRefreshMyName();
+  var q = new URLSearchParams(location.search || "");
+  var mid = q.get("match");
+  if(mid){ nimOpenMatch(mid); return; }
+  var stored = null;
+  try{ stored = localStorage.getItem(NIM_LS_MATCH); }catch(e){}
+  if(stored) nimOpenMatch(stored);
+}
+window.holoNim = {
+  isFriend: nimIsFriend,
+  openMatch: nimOpenMatch,
+  openChallenge: nimOpenChallenge,
+  openRematch: nimOpenRematch,
+  accept: nimAccept,
+  leave: nimLeave,
+  rematch: function(){ nimSay("Rematch from the Rooms page — the rematch alternates who moves first."); return Promise.resolve(false); },
+  setAuth: function(a){ try{ localStorage.setItem(NIM_AUTH_KEY, JSON.stringify(a)); }catch(e){} },
+  setMatch: function(mid, m){ nimMid = mid; nimMatch = m; nimMatchList[mid] = m; nimSeenMoves = m.moves || 0; nimSeenUpdated = m.updatedAt || -1; },
+  state: function(){ return nimMatch ? nimMatch.state : null; },
+  matchId: function(){ return nimMid; },
+  serialize: function(){ return nimSerialize(); },
+  applyState: nimApplyState,
+  pollNow: nimPollTick,
+  publish: nimPublish
+};
+nimBoot();
+</script>
+
 </body>
 </html>
