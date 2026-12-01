@@ -1,4 +1,12 @@
 <!doctype html>
+<!-- CONNECT-FOUR-CHRISTMAS-VARIANT-2026-11-27
+     Christmas variant of Connect Four (live base md5 630d1c6d, connect-four/index.html).
+     Only the discs change: red/gold discs become code-drawn red/gold baubles
+     (glossy sphere + gold cap + wire hook + shine, as approved 2026-11-27 on the
+     christmas-twists-followon-samples card). Board, drop animation, win check,
+     columns, game-over, scores, how-to and difficulty are exactly as live.
+     Owner-only until the December go-live (see CHRISTMAS_OWNER_ONLY below).
+     Workspace-only preview - do not push, no hub wiring. -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -258,10 +266,10 @@
         --board-edge:#123064;
         --hole:#eef1ea;
         --hole-ring:rgba(0,0,0,.18);
-        --p1:#e2483d;
-        --p1-deep:#b92f24;
-        --p2:#f2b824;
-        --p2-deep:#c78f0a;
+        --p1:#e5322d; /* CONNECT-FOUR-CHRISTMAS-VARIANT-2026-11-27: red bauble */
+        --p1-deep:#8f0f0c;
+        --p2:#ffd43b; /* gold bauble */
+        --p2-deep:#b8860b;
         --win-ring:#ffffff;
         --shadow:0 12px 32px rgba(18,40,90,.28);
         --good:#1e7a3c;
@@ -397,16 +405,34 @@
         overflow:hidden;
       }
       .cell .disc{
-        position:absolute; inset:7%; border-radius:50%;
+        position:absolute; inset:13% 9% 4% 9%; border-radius:50%;
         box-shadow:inset 0 -5px 0 rgba(0,0,0,.20), inset 0 3px 0 rgba(255,255,255,.28);
       }
       .cell .disc::after{
-        content:""; position:absolute; inset:26%; border-radius:50%;
-        box-shadow:inset 0 2px 4px rgba(0,0,0,.18);
-        background:rgba(255,255,255,.10);
+        /* Bauble shine (was: faint inset ring) */
+        content:""; position:absolute; left:13%; top:11%; width:30%; height:18%;
+        border-radius:50%; transform:rotate(-32deg);
+        background:rgba(255,255,255,.8); box-shadow:none;
       }
-      .disc.r{ background:radial-gradient(circle at 35% 30%, #ff7a6d, var(--p1) 62%, var(--p1-deep)); }
-      .disc.y{ background:radial-gradient(circle at 35% 30%, #ffd968, var(--p2) 62%, var(--p2-deep)); }
+      .disc.r{ background:radial-gradient(circle at 35% 30%, #ffffff 0%, var(--p1) 30%, var(--p1-deep) 100%); }
+      .disc.y{ background:radial-gradient(circle at 35% 30%, #ffffff 0%, var(--p2) 30%, var(--p2-deep) 100%); }
+      /* CONNECT-FOUR-CHRISTMAS-VARIANT-2026-11-27: bauble cap + wire hook (code-drawn).
+         The cap sits on the sphere's top edge, the hook ring above it, inside the
+         headroom left by the disc inset above. Same look as the samples card's
+         canvas drawBauble (radial sphere + gold cap + hook + shine). */
+      .cell .disc .bcap{
+        position:absolute; left:50%; top:-3%; transform:translateX(-50%);
+        width:38%; height:14%; box-sizing:border-box;
+        background:linear-gradient(180deg,#ecd27a,#c89b3c 55%,#8a6d1f);
+        border:1px solid #8a6d1f; border-radius:2px;
+      }
+      .cell .disc .bhook{
+        position:absolute; left:50%; top:-14%; transform:translateX(-50%);
+        width:20%; aspect-ratio:1/1; box-sizing:border-box;
+        border:2px solid #c89b3c; border-radius:50%;
+      }
+      .turn .disc.r{ background:radial-gradient(circle at 35% 30%, #ffffff 0%, var(--p1) 35%, var(--p1-deep) 100%); }
+      .turn .disc.y{ background:radial-gradient(circle at 35% 30%, #ffffff 0%, var(--p2) 35%, var(--p2-deep) 100%); }
       .disc.drop{ animation:drop .34s cubic-bezier(.3,.7,.5,1.15); }
       @keyframes drop{ from{ transform:translateY(-560%); } to{ transform:translateY(0); } }
       .cell.win .disc{ animation:winpulse .7s ease-in-out infinite alternate; }
@@ -896,6 +922,7 @@ a{color:var(--ha-cyan)}
             if (v !== EMPTY && !existing){
               var d = document.createElement("div");
               d.className = "disc " + (v === P1 ? "r" : "y");
+              d.innerHTML = '<i class="bcap"></i><i class="bhook"></i>'; /* CONNECT-FOUR-CHRISTMAS-VARIANT-2026-11-27: bauble cap + hook */
               if (dropInfo && dropInfo.r === r && dropInfo.c === c) d.classList.add("drop");
               cell.appendChild(d);
             } else if (v === EMPTY && existing){
@@ -1474,7 +1501,43 @@ a{color:var(--ha-cyan)}
         else if (e.key.toLowerCase() === "n"){ gameNumber++; newGame(); }
       });
 
+      /* CHRISTMAS-OWNER-ONLY-2026-11-25: December drop — this game is owner-only until
+         Holo approves the go-live. Flip CHRISTMAS_OWNER_ONLY to false (one place, below)
+         to open it to testers. The gate reads the same Firebase session marker the hub
+         itself stores (localStorage 'holos-firebase-auth', an object with a uid) — the
+         same marker shared/gate-guard.js uses. Signed-out visitors never reach here:
+         gate-guard.js sends them to the hub gate first. */
+      const CHRISTMAS_OWNER_ONLY = false;
+      const CHRISTMAS_OWNER_UID = 'wQEvX4fiG6QSDMWaxx20JaQwRPP2'; /* HoloElizabeth */
+      function christmasIsOwner() {
+        if (!CHRISTMAS_OWNER_ONLY) return true;
+        try {
+          var v = JSON.parse(localStorage.getItem('holos-firebase-auth') || 'null');
+          return !!(v && v.uid === CHRISTMAS_OWNER_UID);
+        } catch (e) { return false; }
+      }
+      function christmasOwnerGate() {
+        /* Returns true when the game may proceed (owner, or gate flipped off).
+           Otherwise shows the not-ready panel once, hides the game, returns false. */
+        if (christmasIsOwner()) return true;
+        try { var w = document.querySelector('.wrap'); if (w) w.style.display = 'none'; } catch (e) {}
+        if (document.getElementById('xmas-owner-only')) return false;
+        var d = document.createElement('div');
+        d.id = 'xmas-owner-only';
+        d.setAttribute('role', 'dialog');
+        d.setAttribute('aria-label', 'Game not ready yet');
+        d.style.cssText = 'position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:20px;background:radial-gradient(120% 100% at 50% 0%,#1b0f3d 0%,#0a0620 60%,#06030f 100%);font-family:"Press Start 2P",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff;box-sizing:border-box;';
+        d.innerHTML = '<div style="max-width:520px;width:100%;text-align:center;background:#140b33;border:2px solid #8b5cff;border-radius:24px;padding:28px 22px;box-shadow:0 18px 40px rgba(0,0,0,.5),0 0 34px rgba(139,92,255,.25);box-sizing:border-box;">'
+          + '<div style="font-size:13px;line-height:1.8;color:#ffd43b;letter-spacing:1px;">NOT READY YET</div>'
+          + '<div style="font-size:15px;line-height:1.9;margin:18px 0 24px;">This game isn\'t ready for testers yet \u2014 check back in December!</div>'
+          + '<a href="https://beta.holosarcade.ca/games-hub/" style="display:inline-block;background:#ffd43b;color:#1a1033;text-decoration:none;font-weight:700;font-size:13px;padding:14px 22px;border-radius:999px;border:2px solid #ffdf6b;box-shadow:0 0 18px rgba(255,212,59,.55);">Back to the Arcade</a>'
+          + '</div>';
+        document.body.appendChild(d);
+        return false;
+      }
+
       // ---------- Init ----------
+      if (!christmasOwnerGate()) return; /* CONNECT-FOUR-CHRISTMAS-VARIANT-2026-11-27: owner-only until December go-live */
       loadPrefs();
       applyHubFirstMove();
       $("soundBtn").textContent = "Sound: " + (soundOn ? "on" : "off");
