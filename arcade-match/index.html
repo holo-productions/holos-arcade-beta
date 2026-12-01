@@ -1,0 +1,2162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<!-- GATE-GUARD-2026-11-24 -->
+<!-- PREVIEW NOTE: live file loads ../shared/gate-guard.js and ../shared/neon-arcade-theme.css; this standalone preview lives in games/ so it loads the games/shared/ copies instead. On landing as arcade-match/index.html both srcs revert to ../shared/. -->
+<script src="../shared/gate-guard.js"></script>
+<!-- MONSTER-MATCH-GATE-FIX-2026-11-29: L7 + L243 shared/ -> ../shared/ (gate-guard + theme were 404) -->
+<script>
+/* HOLO-SOUND-2026-11-23: hub Sound / Music / Vibration switches.
+   The hub stores the switches in localStorage (same origin) and
+   broadcasts changes by postMessage. This gate mutes WebAudio
+   output (master gain) and HTML audio elements to match, and
+   exposes window.holoSettings + window.holoBuzz(ms) for games
+   that want to check. Sound off = silent; Music off = looping /
+   data-music audio elements muted (WebAudio can't tell music
+   from effects, so it follows Sound). */
+(function () {
+  'use strict';
+  if (window.__holoSoundGate) return;
+  window.__holoSoundGate = true;
+  var settings = { sound: true, music: true, haptics: true };
+  function readLocal() {
+    try {
+      if (localStorage.getItem('holos-arcade-sound') === 'off') settings.sound = false;
+      if (localStorage.getItem('holos-arcade-music') === 'off') settings.music = false;
+      if (localStorage.getItem('holos-arcade-haptics') === 'off') settings.haptics = false;
+    } catch (e) {}
+  }
+  readLocal();
+  window.holoSettings = settings;
+  window.holoBuzz = function (ms) { try { if (settings.haptics && navigator.vibrate) navigator.vibrate(ms || 15); } catch (e) {} };
+  var gains = [];
+  function apply() {
+    gains.forEach(function (g) { try { g.gain.value = settings.sound ? 1 : 0; } catch (e) {} });
+    try {
+      document.querySelectorAll('audio,video').forEach(function (el) {
+        var isMusic = el.loop || (el.getAttribute && el.getAttribute('data-music') !== null);
+        el.muted = isMusic ? !settings.music : !settings.sound;
+      });
+    } catch (e) {}
+  }
+  try {
+    var OrigAC = window.AudioContext || window.webkitAudioContext;
+    if (OrigAC && !OrigAC.__holoGated) {
+      var GatedAC = function () {
+        var ctx = new OrigAC();
+        try {
+          var g = ctx.createGain(); g.connect(ctx.destination);
+          Object.defineProperty(ctx, 'destination', { get: function () { return g; } });
+          gains.push(g); apply();
+        } catch (e) {}
+        return ctx;
+      };
+      GatedAC.prototype = OrigAC.prototype; GatedAC.__holoGated = true;
+      window.AudioContext = GatedAC;
+      if (window.webkitAudioContext) window.webkitAudioContext = GatedAC;
+    }
+  } catch (e) {}
+  try {
+    var mp = window.HTMLMediaElement && HTMLMediaElement.prototype;
+    if (mp && !mp.__holoGated) {
+      var origPlay = mp.play;
+      mp.play = function () {
+        try {
+          var isMusic = this.loop || (this.getAttribute && this.getAttribute('data-music') !== null);
+          this.muted = isMusic ? !settings.music : !settings.sound;
+        } catch (e) {}
+        return origPlay.apply(this, arguments);
+      };
+      mp.__holoGated = true;
+    }
+  } catch (e) {}
+  try {
+    window.addEventListener('message', function (e) {
+      try {
+        if (e && e.data && e.data.type === 'holo-settings') {
+          if (e.data.sound !== undefined) settings.sound = !!e.data.sound;
+          if (e.data.music !== undefined) settings.music = !!e.data.music;
+          if (e.data.haptics !== undefined) settings.haptics = !!e.data.haptics;
+          apply();
+        }
+      } catch (err) {}
+    });
+    if (window.parent && window.parent !== window) window.parent.postMessage({ type: 'holo-settings-request' }, '*');
+  } catch (e) {}
+  try { document.addEventListener('DOMContentLoaded', apply); } catch (e) {}
+
+
+})();
+</script>
+<script>
+/* HOLO-PRACTICE-2026-11-23: hub Practice support.
+   The hub opens this game with ?practice=1 (or sends a
+   {type:'holo-practice'} postMessage) for a warm-up round.
+   Practice NEVER saves: while practice is on, localStorage writes
+   are suppressed (scores, bests, streaks, progress, settings) —
+   except feedback reports, which always save. The game's own
+   Practice mode is switched on when it has one, and a
+   "Practice — scores don't count" badge shows. Normal play is
+   untouched. */
+(function () {
+  'use strict';
+  if (window.__holoPracticeGuard) return;
+  window.__holoPracticeGuard = true;
+  var practice = false;
+  try {
+    var v = new URLSearchParams(window.location.search).get('practice');
+    practice = (v === '1' || v === 'true');
+  } catch (e) {}
+  window.__holoPractice = practice;
+
+  /* Storage guard: installed always, active only in practice.
+     Patched on Storage.prototype (this frame only) so every
+     localStorage.setItem/removeItem/clear call is covered,
+     including game save helpers. */
+  try {
+    var LS = window.localStorage;
+    if (LS) {
+      var proto = Object.getPrototypeOf(LS);
+      if (proto && !proto.__holoPracticeGuarded) {
+        var origSet = proto.setItem;
+        var origRemove = proto.removeItem;
+        var origClear = proto.clear;
+        var allow = function (k) { return /feedback/i.test(String(k)); };
+        proto.setItem = function (k, val) {
+          if (window.__holoPractice && !allow(k)) return;
+          return origSet.call(this, k, val);
+        };
+        proto.removeItem = function (k) {
+          if (window.__holoPractice && !allow(k)) return;
+          return origRemove.call(this, k);
+        };
+        proto.clear = function () {
+          if (window.__holoPractice) return;
+          return origClear.call(this);
+        };
+        proto.__holoPracticeGuarded = true;
+      }
+    }
+  } catch (e) {
+    /* Fallback: shadow the methods on this frame's storage object. */
+    try {
+      var LS2 = window.localStorage;
+      if (LS2 && !LS2.__holoPracticeGuarded) {
+        var oSet = LS2.setItem.bind(LS2);
+        var oRemove = LS2.removeItem.bind(LS2);
+        var oClear = LS2.clear.bind(LS2);
+        var allow2 = function (k) { return /feedback/i.test(String(k)); };
+        Object.defineProperty(LS2, 'setItem', { value: function (k, val) { if (window.__holoPractice && !allow2(k)) return; return oSet(k, val); }, configurable: true, writable: true });
+        Object.defineProperty(LS2, 'removeItem', { value: function (k) { if (window.__holoPractice && !allow2(k)) return; return oRemove(k); }, configurable: true, writable: true });
+        Object.defineProperty(LS2, 'clear', { value: function () { if (window.__holoPractice) return; return oClear(); }, configurable: true, writable: true });
+        LS2.__holoPracticeGuarded = true;
+      }
+    } catch (e2) {}
+  }
+
+  function showBadge() {
+    try {
+      if (document.getElementById('holoPracticeBadge')) return;
+      var b = document.createElement('div');
+      b.id = 'holoPracticeBadge';
+      b.setAttribute('role', 'status');
+      b.textContent = 'Practice \u2014 scores don\u2019t count';
+      b.style.cssText = 'position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:2147483647;background:#0a0620;color:#ffe9a3;border:2px solid #ff3ec8;border-top:none;border-radius:0 0 12px 12px;padding:6px 14px;font:700 13px/1.4 system-ui,sans-serif;pointer-events:none;box-shadow:0 4px 16px rgba(0,0,0,.45);white-space:nowrap;max-width:96vw;overflow:hidden;text-overflow:ellipsis';
+      (document.body || document.documentElement).appendChild(b);
+    } catch (e) {}
+  }
+  function hideBadge() {
+    try {
+      var b = document.getElementById('holoPracticeBadge');
+      if (b && b.parentNode) b.parentNode.removeChild(b);
+    } catch (e) {}
+  }
+
+  function isActive(el) {
+    try {
+      if (!el) return false;
+      if (el.getAttribute && (el.getAttribute('aria-pressed') === 'true' || el.getAttribute('aria-checked') === 'true')) return true;
+      var c = ' ' + (typeof el.className === 'string' ? el.className : '') + ' ';
+      if (/ (active|selected|is-on|current) /.test(c)) return true;
+      if (/practice\s*:\s*on/i.test(el.textContent || '')) return true;
+    } catch (e) {}
+    return false;
+  }
+  var nativeDone = false;
+  function tryNative() {
+    if (nativeDone || !window.__holoPractice) return;
+    var sels = ['[data-mode="practice"]', '#btnPractice', '#practiceBtn', '#practiceToggle', '#practiceToggleBtn', '#modePracticeBtn', '[data-play="practice"]', '[data-round="practice"]', '#practiceCard', '#practiceStartBtn', '#practiceCta', '#btnPracticeTop', '#btnPracticeMain', '#ovPractice'];
+    for (var i = 0; i < sels.length; i++) {
+      var el = null;
+      try { el = document.querySelector(sels[i]); } catch (e) {}
+      if (!el) continue;
+      if (isActive(el)) { nativeDone = true; return; }
+      if (el.disabled) continue;
+      var t = (el.textContent || '').trim();
+      if (/^(end|exit|stop|leave|quit)\b/i.test(t) || /practice again/i.test(t)) continue;
+      try { el.click(); } catch (e) {}
+      nativeDone = true;
+      return;
+    }
+  }
+  function scheduleNative() {
+    tryNative();
+    setTimeout(tryNative, 350);
+    setTimeout(tryNative, 1200);
+  }
+
+  function activate() {
+    window.__holoPractice = true;
+    practice = true;
+    showBadge();
+    scheduleNative();
+    try { window.dispatchEvent(new CustomEvent('holo-practice-on')); } catch (e) {}
+  }
+  function deactivate() {
+    window.__holoPractice = false;
+    practice = false;
+    hideBadge();
+  }
+
+  window.addEventListener('message', function (e) {
+    try {
+      if (!e || !e.data) return;
+      if (e.data.type === 'holo-practice') activate();
+      else if (e.data.type === 'holo-practice-off') deactivate();
+    } catch (err) {}
+  });
+
+  if (practice) {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', function () { showBadge(); scheduleNative(); });
+    } else {
+      showBadge();
+      scheduleNative();
+    }
+  }
+})();
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<link rel="icon" href="data:," />
+<title>Arcade Match</title>
+<!-- ARCADE-MATCH-2026-12-01: regular spin-off of Monster Match (live cf584f7e); slug arcade-match; icons only, no seasonal themes -->
+<link rel="stylesheet" href="../shared/neon-arcade-theme.css">
+<!-- MONSTER-MENU-STRUCTURE-2026-11-25: full menu flow (difficulty -> walkthrough How to Play -> start menu -> game -> end screen); no Next button; Settings only on start menu; dark only -->
+<!-- ARCADE-MATCH-2026-12-01: board-first layout + Neon Arcade regular theme + tutorial de-dup -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#150A26; --bg2:#1E0F38; --surface:#241243; --surface2:#2E1A55;
+  --ink:#F6EFFF; --muted:#C9B3F0; --line:#4A2E7A;
+  --plum:#FF9E3D; --plum2:#B388FF; --orange:#FF7A1F; --orange2:#FF9E3D;
+  --teal:#2ED3B7; --lime:#7ED957; --pink:#FF6B9D; --yellow:#FFC93C;
+  --card-back:#2A1450; --card-back2:#1E0B3D;
+  --shadow:0 10px 30px rgba(0,0,0,.45);
+  --radius:20px;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0F0620; --bg2:#160A2E; --surface:#1D0F38; --surface2:#261547;
+    --ink:#F6EFFF; --muted:#C4B2E8; --line:#3D2E66;
+    --plum:#FF9E3D; --card-back:#3A2070; --card-back2:#241145;
+    --shadow:0 10px 30px rgba(0,0,0,.5);
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  font-family:"Nunito",system-ui,sans-serif; background:var(--bg); color:var(--ink);
+  background-image:radial-gradient(circle at 12% 8%, rgba(255,122,31,.28) 0 90px, transparent 91px), radial-gradient(circle at 88% 18%, rgba(139,92,255,.30) 0 70px, transparent 71px), radial-gradient(circle at 85% 82%, rgba(46,211,183,.16) 0 80px, transparent 81px), radial-gradient(circle at 8% 78%, rgba(255,62,200,.14) 0 70px, transparent 71px);
+  min-height: 100vh; min-height: 100dvh;
+}
+button,select,input,textarea{font-family:inherit}
+button{min-height:44px}
+a{min-height:36px;display:inline-flex;align-items:center}
+.wrap{max-width:760px;margin:0 auto;padding:18px 16px 28px}
+/* Header */
+.hero{text-align:center;padding:10px 0 4px}
+.hero-badge{display:inline-flex;align-items:center;gap:8px;background:#FF7A1F;color:#1A0F2E;font-weight:900;font-size:12px;letter-spacing:.12em;text-transform:uppercase;padding:7px 12px;border-radius:999px}
+@media(prefers-color-scheme:dark){.hero-badge{background:#FF7A1F;color:#1A0F2E}}
+.hero h1{font-family:"Fredoka",sans-serif;font-size:clamp(44px,9vw,68px);line-height:.95;margin:12px 0 6px;letter-spacing:-.02em}
+.hero h1 span{color:var(--orange)}
+.hero p{margin:0 auto;max-width:520px;color:var(--muted);font-weight:700;font-size:16px;line-height:1.5}
+.arcade-strip{font-size:18px;letter-spacing:6px;opacity:.9;margin-top:8px}
+.arcade-strip svg{height:26px}
+/* Panels */
+.panel{background:var(--surface);border:1.5px solid var(--line);border-radius:22px;box-shadow:var(--shadow);padding:14px}
+.controls{display:grid;gap:12px;margin-top:16px}
+.label{font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:900;color:var(--muted);margin-bottom:7px}
+.seg{display:flex;background:var(--surface2);border:1.5px solid var(--line);border-radius:999px;padding:4px;gap:4px}
+.seg button{flex:1;border:0;background:transparent;border-radius:999px;font-weight:900;font-size:14px;padding:10px 6px;cursor:pointer;color:var(--muted)}
+.seg button.active{background:#FF7A1F;color:#20103A;box-shadow:0 4px 12px rgba(0,0,0,.18)}
+@media(prefers-color-scheme:dark){.seg button.active{background:#FF7A1F;color:#20103A}}
+.seg button small{display:block;font-size:11px;font-weight:800;opacity:.85;letter-spacing:0;text-transform:none}
+/* Stats */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
+@media(max-width:520px){.stats{grid-template-columns:repeat(4,1fr);gap:6px}}
+.stat{background:var(--surface);border:1.5px solid var(--line);border-radius:16px;padding:10px 6px;text-align:center}
+.stat b{font-family:"Fredoka";font-size:22px;display:block;line-height:1}
+.stat span{font-size:11px;letter-spacing:.08em;text-transform:uppercase;font-weight:900;color:var(--muted)}
+.progress{height:10px;background:var(--surface2);border:1px solid var(--line);border-radius:999px;overflow:hidden;margin-top:10px}
+.progress i{display:block;height:100%;background:var(--teal);width:0%;transition:width .4s ease;border-radius:999px}
+.best-line{text-align:center;font-weight:800;color:var(--muted);font-size:13px;margin-top:8px;min-height:18px}
+.best-line strong{color:var(--ink)}
+/* Actions */
+.actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:14px 0 4px}
+.btn{border:0;border-radius:999px;padding:11px 18px;font-weight:900;font-size:14px;cursor:pointer;display:inline-flex;align-items:center;gap:7px;justify-content:center}
+.btn-primary{background:var(--orange);color:white;box-shadow:0 6px 0 #D95F0E}
+.btn-primary:active{transform:translateY(3px);box-shadow:0 3px 0 #D95F0E}
+.btn-plum{background:var(--plum);color:white}
+@media(prefers-color-scheme:dark){.btn-plum{background:#FF7A1F;color:#23133F}}
+.btn-ghost{background:var(--surface);color:var(--ink);border:1.5px solid var(--line)}
+.btn-teal{background:var(--teal);color:white}
+/* MONSTER-END-BUTTONS-2026-11-25: end-screen buttons match — Tier 1 yellow glow for Replay, Tier 2 Arcade gradient for Start Over / Invite Friend / Exit; all share .btn shape/size/font */
+.end-grid .btn-tier1{background:linear-gradient(92deg,#ffb020 0%,#ffd43b 50%,#ffb020 100%);color:#140b33;border:3px solid #fff;box-shadow:0 4px 0 #b45309,0 0 18px rgba(255,176,32,.5)}
+.end-grid .btn-tier1:active{transform:translateY(3px);box-shadow:0 3px 0 #b45309,0 0 18px rgba(255,176,32,.5)}
+.end-grid .btn-tier2{background:var(--ha-grad);color:#fff;border:0;box-shadow:0 4px 14px rgba(139,92,255,.3)}
+.btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+/* Board */
+.board-wrap{margin-top:12px}
+.board{display:grid;gap:10px;max-width:560px;margin:0 auto}
+.board.cols-3{grid-template-columns:repeat(3,1fr)}
+.board.cols-4{grid-template-columns:repeat(4,1fr)}
+.board.cols-6{grid-template-columns:repeat(6,1fr)}
+@media(max-width:560px){
+  .board{gap:7px}
+  .board.cols-6{grid-template-columns:repeat(4,1fr)}
+}
+.card{aspect-ratio:3/3.4;perspective:700px;cursor:pointer;background:none;border:0;padding:0;min-height:0;display:block;width:100%;position:relative}
+.card-inner{position:absolute;inset:0;display:block;width:100%;height:100%;transform-style:preserve-3d;transition:transform .45s cubic-bezier(.34,1.4,.64,1)}
+.card.flipped .card-inner,.card.matched .card-inner{transform:rotateY(180deg)}
+.face{position:absolute;inset:0;border-radius:16px;backface-visibility:hidden;-webkit-backface-visibility:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden}
+.face-back{background:var(--card-back);border:2.5px solid #FFC93C;color:#FFC93C}
+.face-back .back-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;border-radius:13px}
+.face-back::after{content:"";position:absolute;inset:6px;border:1.5px dashed rgba(255,201,60,.45);border-radius:11px;pointer-events:none}
+.face-front{background:#2E1A55;border:2.5px solid #FF9E3D;transform:rotateY(180deg);padding:6px 4px 4px}
+@media(prefers-color-scheme:dark){.face-front{background:#FFF8EC;border-color:#FFD88A}}
+.face-front svg{width:82%;height:72%;max-width:84px}
+.monster-name{font-family:"Fredoka";font-size:11px;font-weight:600;color:#FFE9C9;letter-spacing:.02em;margin-top:1px;line-height:1}
+.card.matched{cursor:default}
+.card.matched .face-front{border-color:var(--teal);background:#123B33;animation:pop .45s ease}
+@media(prefers-color-scheme:dark){.card.matched .face-front{background:#123B33}}
+.card.hint-glow .face{box-shadow:0 0 0 4px var(--yellow), 0 0 0 7px var(--orange)}
+@keyframes pop{0%{transform:rotateY(180deg) scale(1)}50%{transform:rotateY(180deg) scale(1.08)}100%{transform:rotateY(180deg) scale(1)}}
+.card.shake .card-inner{animation:shake .35s ease}
+@keyframes shake{0%,100%{transform:rotateY(180deg) translateX(0)}25%{transform:rotateY(180deg) translateX(-5px)}75%{transform:rotateY(180deg) translateX(5px)}}
+.message{text-align:center;font-weight:900;font-size:15px;min-height:24px;margin-top:12px;color:var(--plum2)}
+@media(prefers-color-scheme:dark){.message{color:#FFC93C}}
+.practice-banner{display:none;text-align:center;background:#123B36;border:1.5px solid var(--teal);color:#7EF0DF;font-weight:900;border-radius:999px;padding:8px 12px;font-size:13px;margin-top:10px}
+.practice-banner.show{display:block}
+@media(prefers-color-scheme:dark){.practice-banner{background:#123B36;color:#7EF0DF}}
+/* Secondary nav */
+.secondary{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:18px}
+.secondary .btn{font-size:13px;padding:10px 14px}
+/* Footer */
+footer{margin-top:26px;text-align:center;border-top:1.5px dashed var(--line);padding-top:18px}
+footer p{color:var(--muted);font-weight:700;font-size:13px;line-height:1.6;margin:0 0 6px}
+footer a{color:var(--plum2);font-weight:900;text-decoration:none;border-bottom:2px solid var(--yellow);padding:2px 2px}
+@media(prefers-color-scheme:dark){footer a{color:#FF9E3D}}
+.credit{font-size:12px;color:var(--muted)}
+/* Modals */
+.overlay{position:fixed;inset:0;background:rgba(23,10,46,.72);backdrop-filter:blur(3px);z-index:50;display:none;align-items:flex-end;justify-content:center;padding:0}
+@media(min-width:640px){.overlay{align-items:center;padding:20px}}
+.overlay.open{display:flex}
+.sheet{background:var(--surface);color:var(--ink);width:100%;max-width:560px;max-height:88vh;overflow:auto;border-radius:24px 24px 0 0;padding:22px 20px 26px;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+@media(min-width:640px){.sheet{border-radius:24px}}
+.sheet h2{font-family:"Fredoka";font-size:28px;margin:0 0 6px;line-height:1.1}
+.sheet h3{font-family:"Fredoka";font-size:18px;margin:18px 0 6px}
+.sheet p,.sheet li{font-weight:700;color:var(--muted);line-height:1.55;font-size:15px}
+.sheet ul{padding-left:20px;margin:6px 0}
+.sheet li{margin:5px 0}
+.sheet li b{color:var(--ink)}
+.close-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.icon-btn{width:44px;height:44px;border-radius:50%;border:1.5px solid var(--line);background:var(--surface2);font-size:20px;cursor:pointer;flex-shrink:0;display:grid;place-items:center;color:var(--ink)}
+.tut-demo{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:14px 0}
+.tut-demo .mini{aspect-ratio:1;border-radius:12px;display:grid;place-items:center;font-size:28px;border:2px solid var(--line);background:var(--surface2)}
+.tut-demo .mini.back{background:var(--card-back);color:#FFC93C;font-family:"Fredoka"}
+.tut-demo .mini.found{border-color:var(--teal);background:#E6FFFB}
+.tut-step{display:none}
+.tut-step.active{display:block}
+.tut-dots{display:flex;gap:6px;justify-content:center;margin:14px 0}
+.tut-dots i{width:9px;height:9px;border-radius:50%;background:var(--line);display:block}
+.tut-dots i.on{background:var(--orange);width:26px;border-radius:999px}
+.tut-nav{display:flex;gap:8px}
+.tut-nav .btn{flex:1}
+.stars{font-size:30px;letter-spacing:4px;text-align:center;margin:8px 0}
+.field{margin:12px 0}
+.field label{font-weight:900;font-size:13px;display:block;margin-bottom:6px}
+.field select,.field textarea{width:100%;border:1.5px solid var(--line);border-radius:12px;padding:12px;font-size:15px;font-weight:700;background:var(--surface);color:var(--ink)}
+.field textarea{min-height:110px;resize:vertical}
+.rating{display:flex;gap:6px}
+.rating button{width:48px;height:48px;font-size:24px;border-radius:12px;border:1.5px solid var(--line);background:var(--surface2);cursor:pointer}
+.rating button.sel{background:#FFF0B8;border-color:var(--yellow)}
+.win-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}
+.win-stats div{background:var(--surface2);border:1px solid var(--line);border-radius:14px;padding:12px 6px;text-align:center}
+.win-stats b{font-family:"Fredoka";font-size:22px;display:block}
+.win-stats span{font-size:11px;text-transform:uppercase;letter-spacing:.08em;font-weight:900;color:var(--muted)}
+.confetti{position:fixed;inset:0;pointer-events:none;z-index:60;overflow:hidden;display:none}
+.confetti.show{display:block}
+.confetti i{position:absolute;top:-14px;width:10px;height:14px;border-radius:2px;animation:fall linear forwards}
+@keyframes fall{to{transform:translateY(105vh) rotate(720deg)}}
+@media (prefers-reduced-motion: reduce){
+  .card-inner{transition:none}
+  .confetti{display:none !important}
+}
+/* vtut visual steps */
+.vtut-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0 14px}
+@media (max-width:360px){.vtut-grid{grid-template-columns:1fr}}
+.vtut-card{position:relative;border-radius:14px;padding:12px 10px 10px;text-align:center;background:rgba(127,127,127,.12);border:1px solid rgba(127,127,127,.38)}
+.vtut-num{position:absolute;top:6px;left:6px;width:20px;height:20px;border-radius:50%;background:#ff5fa2;color:#fff;font-size:12px;font-weight:800;line-height:20px}
+.vtut-pic{height:52px;display:flex;align-items:center;justify-content:center;margin-bottom:6px}
+.vtut-pic svg{width:44px;height:44px}
+.vtut-card b{display:block;font-size:.92rem;margin-bottom:2px}
+.vtut-card p{margin:0;font-size:.85rem;line-height:1.35;opacity:.92}
+
+/* ================= GAME-THEME-2026-11-22 =================
+   Holo 2026-11-22 21:18: games themed too - shared Arcade
+   theme layer on every standalone game. Unique per game
+   (own colours, art and board untouched) inside the Arcade
+   theme family: navy cabinet frame, pixel gradient title,
+   cyan accents, 3-tier chrome buttons, console-framed stage.
+   CSS only - no JS or gameplay changes. */
+:root{--ha-navy:#0a0620;--ha-pink:#ff3ec8;--ha-violet:#8b5cff;--ha-blue:#3b82f6;--ha-cyan:#38e1ff;--ha-gold:#ffb020;--ha-grad:linear-gradient(92deg,#ff3ec8 0%,#ff7ad9 22%,#8b5cff 52%,#3b82f6 82%,#38e1ff 100%);--ha-pixel:"Press Start 2P","Courier New",monospace}
+html{background:#0a0620}
+h1{font-family:var(--ha-pixel);font-size:clamp(15px,4.5vw,24px);line-height:1.7;letter-spacing:0;background:var(--ha-grad);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(2px 2px 0 rgba(139,92,255,.45))}
+canvas{outline:3px solid var(--ha-violet);box-shadow:0 0 0 3px #0a0620,0 0 26px rgba(139,92,255,.4);border-radius:10px}
+#btnStart,#startBtn,#playBtn,#btnPlay,#newBtn,#newGameBtn,#btnNew,#againBtn,#btnAgain,#btnPlayAgain,#fbSave,#btnSaveFeedback{background:linear-gradient(92deg,#ffb020 0%,#ffd43b 50%,#ffb020 100%);color:#140b33;border:3px solid #fff;border-radius:12px;font-family:var(--ha-pixel);font-size:11px;line-height:1.6;min-height:44px;box-shadow:0 4px 0 #b45309,0 0 18px rgba(255,176,32,.5);cursor:pointer}
+#btnRules,#rulesBtn,#btnFeedback,#feedbackBtn,#btnFeedbackFooter,#btnTutorial,#tutorialBtn,#howBtn,#btnHow,#ovHow,#btnPractice,#practiceBtn{background:var(--ha-grad);color:#fff;border:none;border-radius:10px;font-family:var(--ha-pixel);font-size:10px;line-height:1.6;min-height:44px;box-shadow:0 4px 0 #4c1d95,0 8px 20px rgba(255,62,200,.3);cursor:pointer}
+.vtut-card{border:2px solid rgba(139,92,255,.55);background:linear-gradient(180deg,#1e1247,#140b33);color:#e9e4ff;box-shadow:0 8px 22px rgba(0,0,0,.4)}
+.vtut-num{background:var(--ha-grad)}
+a{color:var(--ha-cyan)}
+
+/* TUT-POPUP-2026-11-22 (Holo 22:24): How to play popup sized for
+   the device + pixel title header bar. CSS only. */
+.modal:has(.vtut-grid),.sheet:has(.vtut-grid),.card:has(.vtut-grid),.box:has(.vtut-grid),.panel:has(.vtut-grid),.tut-card,.tutorial-backdrop{max-width:min(92vw,560px);max-height:88dvh;overflow-y:auto;box-sizing:border-box}
+.vtut-grid{grid-template-columns:1fr}
+@media (min-width:521px){.vtut-grid{grid-template-columns:1fr 1fr}}
+.modal:has(.vtut-grid) :is(h2,h3),.sheet:has(.vtut-grid) :is(h2,h3),.card:has(.vtut-grid) :is(h2,h3),.box:has(.vtut-grid) :is(h2,h3),.panel:has(.vtut-grid) :is(h2,h3){font-family:var(--ha-pixel);font-size:12px;line-height:1.8;color:#fff;background:#0a0620;border:2px solid rgba(139,92,255,.65);border-radius:10px;padding:10px 12px;margin:0 0 12px}
+.modal:has(.vtut-grid) :is(h2,h3)::before,.sheet:has(.vtut-grid) :is(h2,h3)::before,.card:has(.vtut-grid) :is(h2,h3)::before,.box:has(.vtut-grid) :is(h2,h3)::before,.panel:has(.vtut-grid) :is(h2,h3)::before{content:"Arcade Match — ";background:var(--ha-grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.tut-card .tut-head{background:#0a0620}
+.tut-card .tut-head :is(h2,h3){font-family:var(--ha-pixel);font-size:12px;line-height:1.8;background:var(--ha-grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+
+/* INSERT-COIN-2026-11-22 (Holo 23:13): old-school title-screen
+   blink line on game start/title areas. Same blink as the 404
+   page .coin. CSS + one tiny guarded script; no gameplay change. */
+@keyframes haCoinBlink{50%{opacity:.25}}
+.insert-coin{font-family:var(--ha-pixel,"Press Start 2P","Courier New",monospace);font-size:10px;line-height:1.8;color:var(--ha-gold,#ffb020);text-align:center;letter-spacing:1px;margin:8px 0 4px;animation:haCoinBlink 1.6s steps(2) infinite;text-shadow:0 0 12px rgba(255,176,32,.55)}
+@media (prefers-reduced-motion: reduce){.insert-coin{animation:none}}
+
+/* MONSTER-MENU-STRUCTURE-2026-11-25 (Holo 2026-11-25 00:07 + live feedback 00:10/00:13):
+   Full menu flow, not a skin: tile -> difficulty -> tutorial
+   (the walkthrough IS the How to Play) -> start menu -> game -> end screen.
+   No Next button anywhere - a tap on a choice opens the next step.
+   Settings lives ONLY on the start menu (step 3), never before step 1.
+   Dark theme only (this file has no light-theme path). */
+[hidden]{display:none!important}
+.menu-step{display:none}
+.menu-step.active{display:block}
+.step-kicker{font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:900;color:var(--muted);text-align:center;margin:18px 0 4px}
+.step-title{font-family:"Fredoka",sans-serif;font-size:26px;text-align:center;margin:0 0 4px;line-height:1.2}
+.step-sub{text-align:center;color:var(--muted);font-weight:700;margin:0 0 14px}
+.step-note{text-align:center;color:var(--muted);font-weight:700;font-size:13px;margin:12px 0 0}
+.exit-line{text-align:center;margin:18px 0 0}
+.exit-line a{color:var(--muted);font-weight:800;font-size:13px}
+.step-nav{display:flex;gap:8px;margin-top:16px}
+.step-nav .btn{flex:1}
+.menu-step .seg{margin-top:6px}
+#pauseDiffSeg .diff-btn.active{background:#FF7A1F;color:#20103A;box-shadow:0 4px 12px rgba(0,0,0,.18)}
+#pauseDiffSeg .diff-btn:disabled{opacity:.45;cursor:not-allowed}
+#pauseOverlay .end-grid .btn{width:100%}
+/* Phase 1 S7 (Cribbage pattern): booted from the hub pop-up, the game's own
+   difficulty picker and its Practice button hide — settings live ONLY in the
+   pop-up. The menu itself is skipped on hubstart, so this is belt-and-braces
+   for any path that ever lands on the menu from a hub boot. */
+.arcade-match-hubstart #stepDifficulty .seg, .arcade-match-hubstart #startPracticeBtn{display:none !important}
+.tut-one{max-width:420px;margin:8px auto 0}
+.tut-one .vtut-card{display:none;cursor:pointer}
+.tut-one .vtut-card.on{display:block}
+.tut-one .vtut-pic{height:72px}
+.tut-one .vtut-pic svg{width:64px;height:64px}
+.tut-one .vtut-card b{font-size:1.05rem}
+.tut-one .vtut-card p{font-size:.95rem}
+.tut-hint{text-align:center;color:var(--muted);font-weight:700;font-size:13px;margin:10px 0 0}
+.summary-line{text-align:center;font-weight:800;font-size:15px;margin:0 0 12px}
+.summary-line .link-btn{background:none;border:0;color:var(--ha-cyan);font-weight:900;cursor:pointer;text-decoration:underline;padding:0 2px;min-height:0;font-size:14px}
+.tip-card{background:var(--surface2);border:1.5px solid var(--line);border-radius:16px;padding:12px 14px;margin:0 0 12px}
+.tip-card b{font-family:"Fredoka";font-size:15px}
+.tip-card p{margin:4px 0 0;color:var(--muted);font-weight:700;font-size:14px;line-height:1.5}
+.settings-row{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--surface);border:1.5px solid var(--line);border-radius:16px;padding:10px 12px;margin:0 0 12px}
+.settings-title{font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:900;color:var(--muted)}
+.start-pair{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px}
+.start-pair .btn{width:100%}
+.game-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 0 2px}
+.game-top h2{font-family:"Fredoka",sans-serif;font-size:20px;margin:0}
+/* MONSTER-NOSCROLL-2026-11-25: no scroll during gameplay — page locks while playing; board is dvh-capped so it fits; desktop puts controls/stats in side panels, phones get small translucent controls under the top bar */
+html.playing,body.playing{overflow:hidden;height:100dvh;overscroll-behavior:none}
+body.playing footer{display:none}
+body.playing .wrap{max-width:1180px}
+#gameView .game-layout{display:contents}
+#gameView .game-side-foot{display:none}
+@media(min-width:1024px){
+  #gameView .game-layout{display:grid;grid-template-columns:200px minmax(0,1fr) 220px;gap:18px;align-items:start}
+  #gameView .game-side-left .actions{display:flex;flex-direction:column;align-items:stretch;margin:0}
+  #gameView .game-side-left .actions .btn{width:100%}
+  #gameView .game-side-right .stats{grid-template-columns:repeat(2,1fr)}
+  #gameView .game-side-foot{display:block;margin-top:16px;border-top:1.5px dashed var(--line);padding-top:14px;text-align:center}
+  #gameView .game-side-foot p{color:var(--muted);font-weight:700;font-size:13px;line-height:1.6;margin:0 0 6px}
+  #gameView .board{max-width:min(560px,calc(100dvh - 190px))}
+}
+@media(max-width:1023px){
+  #gameView .game-side-left .actions{margin:10px 0 0}
+  #gameView .game-side-left .actions{flex-wrap:wrap;gap:6px}
+  #gameView .game-side-left .actions .btn{min-height:36px;font-size:11px;padding:6px 8px;background:rgba(255,255,255,.08);border:1.5px solid rgba(255,255,255,.28);color:#fff;box-shadow:none;backdrop-filter:blur(2px)}
+  #gameView .game-side-right .stats .stat{padding:6px 2px}
+  #gameView .game-side-right .stats .stat b{font-size:19px}
+  #gameView .board{max-width:min(560px,94vw,calc(100dvh - 340px))}
+}
+@media(max-width:560px){
+  #gameView .board.cols-6{max-width:min(560px,94vw,calc((100dvh - 360px)/1.7 + 21px))}
+}
+.end-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.end-grid .btn{width:100%}
+.end-grid .btn-full{grid-column:1 / -1}
+.invite-msg{text-align:center;font-weight:800;color:var(--teal);margin:10px 0 0}
+/* MM-DUEL-2026-11-26: Duel banner + friend/mode picker styles */
+.duel-banner{display:none;text-align:center;background:#2A1450;border:1.5px solid #FFC93C;color:#FFE93D;font-weight:900;border-radius:999px;padding:8px 12px;font-size:13px;margin-top:10px}
+.duel-banner.show{display:block}
+.duel-friend{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--surface2);border:1.5px solid var(--line);border-radius:14px;padding:10px 12px;margin:8px 0}
+.duel-friend b{font-family:"Fredoka";font-size:16px}
+.duel-friend.sel{border-color:var(--teal);box-shadow:0 0 0 2px var(--teal)}
+.duel-mode{display:block;width:100%;text-align:left;background:var(--surface2);border:1.5px solid var(--line);border-radius:14px;padding:12px;margin:8px 0;cursor:pointer;color:var(--ink)}
+.duel-mode b{font-family:"Fredoka";font-size:16px;display:block}
+.duel-mode span{color:var(--muted);font-weight:700;font-size:13px;line-height:1.4;display:block;margin-top:2px}
+.duel-mode.sel{border-color:var(--teal);box-shadow:0 0 0 2px var(--teal)}
+.duel-mode.off{opacity:.45;cursor:not-allowed}
+.duel-badge{display:inline-block;background:var(--teal);color:#06281f;font-size:11px;font-weight:900;letter-spacing:.08em;border-radius:999px;padding:2px 8px;margin-left:6px;vertical-align:middle}
+.duel-head{font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:900;color:var(--muted);margin:14px 0 4px}
+
+/* ===== ARCADE-MATCH-THEME-2026-12-01 =====
+   Arcade Match — the regular (non-seasonal) matching game (Holo picked
+   the name 2026-12-01). Built on the live base file
+   (cf584f7e): same matching mechanics, new art + copy.
+   The icons are the game content; the cabinet/frame is the same
+   Neon Arcade theme the base file already wears (dark navy,
+   neon borders). No seasonal themes, no date gate.
+   FINE-TUNE RULE: to change this game's look, edit ONLY this
+   block. Colours come from var(--neon-*) with a hard-coded
+   fallback, so the game still looks right if the shared file
+   ever fails to load. Do NOT scatter theme colours through
+   the rest of this file. Status: DONE — Neon Arcade. */
+:root{--bg:#080b26;--bg2:#131a4a;--surface:#1a1440;--surface2:#221a55;--ink:#EDF2FF;--muted:#9FB4FF;--line:#2E3A7A;--plum:#ff2d95;--plum2:#BFE3FF;--orange:#ff2d95;--orange2:#ff2d95;--teal:#00e5ff;--pink:#FF6B9D;--yellow:#FFE93D;--card-back:#131a4a;--card-back2:#080b26}
+body{background-image:radial-gradient(circle at 12% 8%, rgba(0,229,255,.22) 0 90px, transparent 91px),radial-gradient(circle at 88% 18%, rgba(255,45,149,.22) 0 70px, transparent 71px),radial-gradient(circle at 85% 82%, rgba(255,233,61,.14) 0 80px, transparent 81px),radial-gradient(circle at 8% 78%, rgba(143,123,255,.20) 0 70px, transparent 71px)}
+.hero-badge{background:var(--neon-pink,#ff2d95);color:#fff}
+.board-wrap{position:relative;background:radial-gradient(120% 120% at 50% 0%, #131a4a 0%, #080b26 55%, #05061a 100%);border:3px solid var(--neon-violet,#8f7bff);border-radius:22px;padding:14px 12px;box-shadow:0 0 0 3px #05061a,0 0 26px rgba(143,123,255,.4);overflow:hidden}
+.board-wrap::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg, rgba(255,255,255,.028) 0 2px, transparent 2px 5px)}
+.face-back{background:linear-gradient(135deg,#ff3ec8,#8b5cff,#3b82f6);border:2.5px solid #fff;color:#fff;box-shadow:0 0 14px rgba(139,92,255,.5)}
+.face-back::after{border-color:rgba(255,255,255,.45)}
+.face-front{background:#101736;border-color:#8B5CFF;box-shadow:0 0 14px rgba(139,92,255,.45)}
+.monster-name{color:#BFE3FF}
+.card.matched .face-front{border-color:var(--neon-cyan,#00e5ff);background:rgba(0,229,255,.16);box-shadow:0 0 16px rgba(0,229,255,.55)}
+.card.hint-glow .face{box-shadow:0 0 0 4px var(--neon-yellow,#ffe93d),0 0 0 7px var(--neon-pink,#ff2d95)}
+.seg button.active{background:var(--neon-pink,#ff2d95);color:#fff;box-shadow:0 4px 12px rgba(0,0,0,.18),0 0 14px rgba(255,45,149,.45)}
+.btn-primary{background:linear-gradient(92deg,#ffb020 0%,#ffd43b 50%,#ffb020 100%);color:#140b33;border:3px solid #fff;box-shadow:0 4px 0 #b45309,0 0 18px rgba(255,176,32,.5)}
+.btn-primary:active{transform:translateY(3px);box-shadow:0 3px 0 #b45309,0 0 18px rgba(255,176,32,.5)}
+.btn-plum{background:linear-gradient(90deg,#ff3ec8,#8b5cff);color:#fff;box-shadow:0 4px 14px rgba(139,92,255,.4)}
+footer a{color:#BFE3FF;border-bottom-color:var(--neon-yellow,#ffe93d)}
+/* ===== end ARCADE-MATCH-THEME-2026-12-01 ===== */
+/* MONSTER-MATCH-NO-SCROLL-2026-11-27 (Holo 2026-11-27 17:34, laptop photo):
+   the menu (Steps 1-3) scrolled inside the hub's gameplay box — the page
+   was 711px (Step 1) to 910px (Step 3) tall while the hub iframe is only
+   ~520-650px at laptop size and ~629px on phone, so the difficulty picker
+   sat half below the fold. The game view already fit (body.playing locks
+   scroll, board is dvh-capped). Fix = compact the MENU so it fits the
+   frame: the hero (296px on every step) and the footer (106px, hub chrome
+   already hidden during play) were nearly half the height. No content,
+   control or difficulty option removed; no menu-flow change — Step 1 of 3
+   still shows on direct opens (its hubstart skip is MONSTER-HUBSTART-SKIP-2026-11-27: hubstart=1 goes straight to the board); the menu
+   is NOT scroll-locked, so on an extreme short viewport it can still
+   scroll as a fallback and nothing is ever unreachable. Touch targets
+   stay 44px. */
+#menuView .hero{padding:6px 0 2px}
+#menuView .hero h1{font-size:clamp(30px,6vw,44px);line-height:1}
+#menuView .hero h1 br{display:none}
+#menuView .hero p{font-size:14px;line-height:1.4}
+#menuView .arcade-strip{display:none}
+#menuView:not([hidden]) ~ footer{display:none}
+.wrap{padding:10px 16px 12px}
+#menuView .step-kicker{margin:8px 0 4px}
+#menuView .step-title{font-size:22px}
+#menuView .step-sub{margin:0 0 8px}
+#menuView .step-note{margin:8px 0 0}
+#menuView .exit-line{margin:10px 0 0}
+#menuView .step-nav{margin-top:10px}
+#stepTutorial .tut-one .vtut-pic{height:56px}
+#stepTutorial .tut-one .vtut-pic svg{width:52px;height:52px}
+#stepTutorial .tut-dots{margin:10px 0}
+#stepTutorial .tut-hint{margin:8px 0 0}
+#stepStart .tip-card{padding:10px 12px;margin:0 0 8px}
+#stepStart .tip-card p{font-size:13px}
+#stepStart .settings-row{padding:8px 10px;margin:0 0 8px}
+#stepStart .summary-line{margin:0 0 8px}
+#stepStart .secondary{margin-top:10px}
+@media (max-height:560px){ #menuView .hero p{display:none} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="menuView">
+  <header class="hero">
+    <!-- MONSTER-PILL-REMOVE-2026-11-25: orange "HALLOWEEN • DARK, CARTOONY & CREEPY" pill removed -->
+    <h1>Arcade<br><span>Match</span></h1>
+    <p>Flip the cards and match the arcade icons — lightning, cherries, robots and more. Bright, bold and fun!</p>
+    <div class="arcade-strip" aria-hidden="true"><!-- ARCADE-MATCH-2026-12-01: joystick + coin + dice (replaces the moon strip) --><svg width="26" height="26" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true" class="icon-anim anim-wiggle"><path d="M 28 80 L 92 80 A 10 10 0 0 1 102 90 L 102 92 A 10 10 0 0 1 92 102 L 28 102 A 10 10 0 0 1 18 92 L 18 90 A 10 10 0 0 1 28 80 Z" fill="#ffc93c"/><path d="M 60 82 L 60 48" fill="none" stroke="#e8e8e8" stroke-width="16" stroke-linecap="round"/><path d="M 37 32 A 23 23 0 1 1 83 32 A 23 23 0 1 1 37 32 Z" fill="#ff2d55"/><path d="M 45 24 A 7 7 0 1 1 59 24 A 7 7 0 1 1 45 24 Z" fill="#ff8a9a"/><path d="M 32 91 A 6 6 0 1 1 44 91 A 6 6 0 1 1 32 91 Z" fill="#2a1450"/><path d="M 76 91 A 6 6 0 1 1 88 91 A 6 6 0 1 1 76 91 Z" fill="#2a1450"/></svg><svg width="26" height="26" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true" class="icon-anim anim-spin"><path d="M 18 60 A 42 42 0 1 1 102 60 A 42 42 0 1 1 18 60 Z" fill="#ffc93c"/><path d="M 27 60 A 33 33 0 1 1 93 60 A 33 33 0 1 1 27 60 Z" fill="#e0a800"/><path d="M 32 60 A 28 28 0 1 1 88 60 A 28 28 0 1 1 32 60 Z" fill="#ffc93c"/><text x="60" y="63" font-family="Georgia,serif" font-size="40" font-weight="bold" text-anchor="middle" dominant-baseline="central" fill="#7a5200">$</text><path d="M 38 44 A 8 8 0 1 1 54 44 A 8 8 0 1 1 38 44 Z" fill="rgba(255,255,255,.55)"/></svg><svg width="26" height="26" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true" class="icon-anim anim-roll"><path d="M 34 20 L 86 20 A 14 14 0 0 1 100 34 L 100 86 A 14 14 0 0 1 86 100 L 34 100 A 14 14 0 0 1 20 86 L 20 34 A 14 14 0 0 1 34 20 Z" fill="#f2e9ff"/><path d="M 34 20 L 86 20 A 14 14 0 0 1 100 34 L 100 86 A 14 14 0 0 1 86 100 L 34 100 A 14 14 0 0 1 20 86 L 20 34 A 14 14 0 0 1 34 20 Z" fill="none" stroke="#4cc9f0" stroke-width="4" stroke-linecap="butt"/><path d="M 29 38 A 9 9 0 1 1 47 38 A 9 9 0 1 1 29 38 Z" fill="#e62e2e"/><path d="M 73 38 A 9 9 0 1 1 91 38 A 9 9 0 1 1 73 38 Z" fill="#e62e2e"/><path d="M 51 60 A 9 9 0 1 1 69 60 A 9 9 0 1 1 51 60 Z" fill="#e62e2e"/><path d="M 29 82 A 9 9 0 1 1 47 82 A 9 9 0 1 1 29 82 Z" fill="#e62e2e"/><path d="M 73 82 A 9 9 0 1 1 91 82 A 9 9 0 1 1 73 82 Z" fill="#e62e2e"/></svg></div>
+  </header>
+    <!-- Step 1: Difficulty -->
+    <section class="menu-step active" id="stepDifficulty" aria-label="Step 1: difficulty">
+      <p class="step-kicker">Step 1 of 3</p>
+      <h2 class="step-title">Pick your difficulty</h2>
+      <p class="step-sub">How many icon pairs do you want to match?</p>
+<div class="seg" role="group" aria-label="Difficulty">
+        <button type="button" data-diff="easy" class="diff-btn">Easy <small>6 pairs • cosy</small></button>
+        <button type="button" data-diff="medium" class="diff-btn">Normal <small>8 pairs • classic</small></button>
+        <button type="button" data-diff="hard" class="diff-btn">Hard <small>12 pairs • all of them</small></button>
+      </div>
+      <p class="step-note">Your pick is saved for next time.</p>
+      <p class="exit-line"><a href="../games-hub/">&#8592; Exit to Arcade</a></p>
+    </section>
+    <!-- MONSTER-TUTORIAL-CLEANUP-2026-11-25: mode step removed — Practice lives only on the start menu next to Start; Start = Play & Score; flow is now difficulty -> walkthrough -> start menu -->
+    <!-- Step 2: Tutorial — the walkthrough IS the How to Play -->
+    <!-- MONSTER-TAP-CLICK-2026-11-25: walkthrough "Tap" -> "Tap/click" (touch = tap, computers = click) -->
+    <section class="menu-step" id="stepTutorial" aria-label="Step 2: how to play">
+      <p class="step-kicker">Step 2 of 3 &mdash; How to Play</p>
+      <h2 class="step-title">How to play</h2>
+      <div class="tut-one" id="tutOne">
+      <div class="vtut-card"><span class="vtut-num">1</span><div class="vtut-pic"><svg viewBox="0 0 48 48" fill="none" stroke="#7dd3fc" stroke-width="3"><rect x="10" y="8" width="22" height="32" rx="4"/><path d="M38 14v22a4 4 0 0 1-4 4h-4"/></svg></div><b>Tap/click a card to flip it</b><p>Tap/click any card. It turns over and shows you an icon.</p></div>
+      <div class="vtut-card"><span class="vtut-num">2</span><div class="vtut-pic"><svg viewBox="0 0 48 48" fill="none" stroke="#a78bfa" stroke-width="3"><path d="M4 24S12 10 24 10s20 14 20 14-8 14-20 14S4 24 4 24z"/><circle cx="24" cy="24" r="6"/></svg></div><b>Flip a second card</b><p>Remember what the first one was — its twin is hiding somewhere on the board.</p></div>
+      <div class="vtut-card"><span class="vtut-num">3</span><div class="vtut-pic"><svg viewBox="0 0 48 48" fill="none" stroke="#f472b6" stroke-width="3"><circle cx="24" cy="24" r="16"/><circle cx="24" cy="24" r="9"/><circle cx="24" cy="24" r="3" fill="#f472b6"/></svg></div><b>Match or miss</b><p>Same icon? Both stay face-up and you score +100. Different? Both flip back — remember where they were!</p></div>
+      <div class="vtut-card"><span class="vtut-num">4</span><div class="vtut-pic"><svg viewBox="0 0 48 48" fill="none" stroke="#fbbf24" stroke-width="3" stroke-linecap="round"><path d="M14 8h20v10a10 10 0 0 1-20 0zM14 12H8a6 6 0 0 0 6 6M34 12h6a6 6 0 0 1-6 6M24 28v6M16 40h16M20 34h8v6h-8z"/></svg></div><b>Clear the board</b><p>Find every pair to win. Fewer moves and a faster time earn more stars.</p></div>
+      <div class="vtut-card"><span class="vtut-num">5</span><div class="vtut-pic"><svg viewBox="0 0 48 48" fill="none" stroke="#f472b6" stroke-width="3" stroke-linecap="round"><path d="M17 16a7 7 0 1 1 9 6c-1.6.7-2 1.6-2 4"/><circle cx="24" cy="35" r="1.8" fill="#f472b6"/></svg></div><b>Need a hand?</b><p>Hint glows a matching pair; Peek shows every card for 3 seconds. Free in Practice.</p></div>
+      </div>
+      <div class="tut-dots" id="tutDots"><i class="on"></i><i></i><i></i><i></i><i></i></div>
+      <p class="tut-hint">Tap/click the card to keep going.</p>
+      <div class="step-nav">
+        <button class="btn btn-ghost" id="tutStepBack" type="button">&#8592; Back</button>
+        <button class="btn btn-ghost" id="tutSkip" type="button">Skip tutorial</button>
+      </div>
+    </section>
+    <!-- Step 3: Start menu -->
+    <section class="menu-step" id="stepStart" aria-label="Step 3: start menu">
+      <p class="step-kicker">Step 3 of 3 &mdash; Ready?</p>
+      <h2 class="step-title">Ready to play?</h2>
+      <p class="summary-line"><span id="startSummary"></span> <button type="button" class="link-btn" id="startChange">Change</button></p>
+      <div class="tip-card"><b>Arcade tip</b><p>Say each icon&rsquo;s name out loud when you flip it &mdash; saying it helps you remember where it is hiding!</p></div>
+      <div class="settings-row">
+        <span class="settings-title">Settings</span>
+        <button class="btn btn-ghost" id="startSoundBtn" type="button" aria-pressed="true">Sound On</button>
+      </div>
+      <div class="start-pair">
+        <button class="btn btn-plum" id="startPracticeBtn" type="button">Practice</button>
+        <button class="btn btn-primary" id="startBtn" type="button">&#9654; Start</button>
+      </div>
+      <!-- MONSTER-BUTTON-SWAP-2026-11-25: row order is Practice/Start, then Back left / Rules right, then Feedback centered on its own bottom row (rows 2 and 3 swapped per Holo 2026-11-25) -->
+      <div class="step-nav"><button class="btn btn-ghost" id="startBack" type="button">&#8592; Back</button><button class="btn btn-ghost" id="startRules" type="button">Rules</button></div>
+      <div class="secondary">
+        <button class="btn btn-ghost" id="startFeedback" type="button">Feedback</button>
+      </div>
+    </section>
+
+  </div><!-- /menuView -->
+
+  <div id="gameView" hidden>
+    <div class="game-top"><h2>Arcade Match</h2><button class="btn btn-ghost" id="exitGameBtn" type="button">Exit</button></div>
+  <!-- MONSTER-NOSCROLL-2026-11-25: game view fits the viewport with no scroll — desktop: controls left, board centre, stats right; phones: controls tuck under the top bar -->
+  <div class="game-layout">
+    <aside class="game-side game-side-left" aria-label="Game controls">
+  <div class="actions">
+    <button class="btn btn-primary" id="newGameBtn" type="button">New Game</button>
+    <button class="btn btn-teal" id="hintBtn" type="button">Hint</button>
+    <button class="btn btn-ghost" id="peekBtn" type="button">Peek (3s)</button>
+    <button class="btn btn-ghost" id="soundBtn" type="button" aria-pressed="true">Sound On</button>
+  </div>
+    </aside>
+  <div class="board-wrap">
+    <div class="board cols-4" id="board" role="grid" aria-label="Arcade Match board"></div>
+    <div class="message" id="message" role="status">Pick a card to start — good luck, arcade ace!</div>
+  </div>
+    <aside class="game-side game-side-right" aria-label="Game stats">
+  <!-- Stats -->
+  <div class="stats" aria-live="polite">
+    <div class="stat"><b id="statPairs">0/6</b><span>Pairs</span></div>
+    <div class="stat"><b id="statMoves">0</b><span>Moves</span></div>
+    <div class="stat"><b id="statTime">0:00</b><span>Time</span></div>
+    <div class="stat"><b id="statScore">0</b><span>Score</span></div>
+  </div>
+  <div class="progress" aria-hidden="true"><i id="progressBar"></i></div>
+  <div class="best-line" id="bestLine"></div>
+  <div class="practice-banner" id="practiceBanner">Practice mode — take your time, use hints as much as you like!</div>
+  <div class="duel-banner" id="duelBanner" role="status"></div>
+      <div class="game-side-foot">
+        <p>More games at <a href="../games-hub/">Holo's Arcade</a></p>
+        <p class="credit">Arcade Match • A friendly memory game for all ages • Best scores &amp; settings saved on this device</p>
+      </div>
+    </aside>
+  </div><!-- /game-layout -->
+  </div><!-- /gameView -->
+
+
+
+  <footer>
+    <p>More games at <a href="../games-hub/">Holo's Arcade</a></p>
+    <p class="credit">Arcade Match • A friendly memory game for all ages • Best scores &amp; settings saved on this device</p>
+  </footer>
+</div>
+
+<!-- Rules -->
+<div class="overlay" id="rulesOverlay" role="dialog" aria-modal="true" aria-labelledby="rulesTitle">
+  <div class="sheet">
+    <div class="close-row"><h2 id="rulesTitle">Rules</h2><button class="icon-btn" data-close="rulesOverlay" aria-label="Close rules">✕</button></div>
+    <h3>The goal</h3>
+    <p>Find all the matching icon pairs in as few moves and as little time as you can.</p>
+    <h3>How a turn works</h3>
+    <p>Two flips make <b>one move</b>. Match the pair and both cards stay face-up; miss and they flip back — remembering where they were is the whole game!</p>
+    <h3>Difficulty</h3>
+    <ul>
+      <li><b>Easy:</b> 6 pairs (12 cards) — great for little players.</li>
+      <li><b>Normal:</b> 8 pairs (16 cards) — the classic game.</li>
+      <li><b>Hard:</b> 12 pairs (24 cards) — for memory masters.</li>
+      <li>Your difficulty choice is <b>saved automatically</b> for next time.</li>
+    </ul>
+    <h3>Scoring (Play &amp; Score mode)</h3>
+    <ul>
+      <li>Each match: <b>+100 points</b>.</li>
+      <li>Finish fast and in few moves for a <b>time &amp; moves bonus</b>.</li>
+      <li>Hints cost <b>25 points</b> and Peek costs <b>50 points</b> in scored play. In Practice Mode they're free.</li>
+      <li>Your best score, time and moves are saved per difficulty on this device.</li>
+    </ul>
+    <h3>Practice Mode</h3>
+    <p>No timer, no score pressure, unlimited hints and peeks. Perfect for learning the icons or playing with younger kids. Practice games don't overwrite your best scores.</p>
+    <h3>Good manners for icons</h3>
+    <p>Every icon here is a bright arcade favourite — lightning, cherries, robots and more. Bold, colourful and fun. Say hello!</p>
+    <button class="btn btn-primary" id="rulesGotIt" data-close="rulesOverlay" style="width:100%;margin-top:14px" type="button">Got it — let's play!</button>
+  </div>
+</div>
+
+<!-- Feedback -->
+<div class="overlay" id="feedbackOverlay" role="dialog" aria-modal="true" aria-labelledby="fbTitle">
+  <div class="sheet">
+    <div class="close-row"><h2 id="fbTitle">Feedback</h2><button class="icon-btn" data-close="feedbackOverlay" aria-label="Close feedback">✕</button></div>
+    <p>Tell us what you loved, what confused you, or which icon should get a new look. Your note is saved on this device and you can copy it to send anywhere.</p>
+    <div class="field"><label>How fun was it?</label>
+      <div class="rating" id="ratingRow" role="group" aria-label="Fun rating">
+        <button type="button" data-r="1">★</button><button type="button" data-r="2">★</button><button type="button" data-r="3">★</button><button type="button" data-r="4">★</button><button type="button" data-r="5">★</button>
+      </div>
+    </div>
+    <div class="field"><label for="fbType">What's this about?</label>
+      <select id="fbType"><option>Just saying hi / I loved it</option><option>Something was confusing</option><option>I found a bug</option><option>Idea for a new icon or feature</option><option>Other</option></select>
+    </div>
+    <div class="field"><label for="fbText">Your message</label>
+      <textarea id="fbText" placeholder="e.g. Lightning is my favourite! Could there be a gem icon?"></textarea>
+    </div>
+    <p style="font-size:13px;margin:4px 0 12px">By sending feedback you agree to the Terms &amp; Conditions. No personal info needed.</p>
+    <div id="fbDone" style="display:none;background:#E6FFFB;border:1.5px solid var(--teal);border-radius:12px;padding:12px;font-weight:800;margin-bottom:10px">Thanks! Your feedback was saved on this device.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn btn-primary" id="fbSave" type="button" style="flex:1">Save feedback</button>
+      <button class="btn btn-ghost" id="fbCopy" type="button" style="flex:1">Copy message</button>
+    </div>
+  </div>
+</div>
+
+<!-- Win -->
+<div class="overlay" id="winOverlay" role="dialog" aria-modal="true" aria-labelledby="winTitle">
+  <div class="sheet" style="text-align:center">
+<div aria-hidden="true"><svg viewBox="0 0 120 56" width="120" height="56"><!-- ARCADE-MATCH-2026-12-01: pixel trophy + stars (replaces the ghost) --><g fill="#FFC93C"><rect x="12" y="18" width="4" height="12"/><rect x="8" y="22" width="12" height="4"/><rect x="104" y="18" width="4" height="12"/><rect x="100" y="22" width="12" height="4"/></g><g fill="#FFC93C"><rect x="46" y="4" width="28" height="4"/><rect x="48" y="8" width="24" height="18"/><rect x="40" y="10" width="8" height="12"/><rect x="72" y="10" width="8" height="12"/><rect x="56" y="26" width="8" height="8"/><rect x="46" y="34" width="28" height="6"/><rect x="42" y="40" width="36" height="5"/></g><g fill="#E8A90C"><rect x="48" y="8" width="5" height="18"/><rect x="56" y="26" width="3" height="8"/><rect x="46" y="34" width="5" height="6"/></g><g fill="#fff"><rect x="54" y="12" width="4" height="4"/><rect x="64" y="16" width="4" height="4"/></g></svg></div>
+    <h2 id="winTitle">You matched them all!</h2>
+    <p id="winSub">Every icon found its twin. Brilliant memory!</p>
+    <div class="stars" id="winStars">★★★</div>
+    <div class="win-stats">
+      <div><b id="winScore">0</b><span>Score</span></div>
+      <div><b id="winMoves">0</b><span>Moves</span></div>
+      <div><b id="winTime">0:00</b><span>Time</span></div>
+    </div>
+    <p id="winBest" style="font-weight:900"></p>
+    <div class="end-grid">
+      <button class="btn btn-tier1" id="winAgain" type="button">Replay</button>
+      <button class="btn btn-tier2" id="winStartOver" type="button">Start Over</button>
+      <button class="btn btn-tier2" id="winInvite" type="button">Coming soon</button>
+      <button class="btn btn-tier2" id="winDuel" type="button">Duel</button>
+      <button class="btn btn-tier2 btn-full" id="winExit" type="button">Exit</button>
+    </div>
+    <p class="invite-msg" id="winInviteMsg" hidden></p>
+  </div>
+</div>
+
+
+<!-- POPUP-STANDARD-PHASE1-2026-11-29 (Class 2): pause screen. After START the Exit
+     button and the win overlay's Start Over / Exit buttons open this, not the old
+     3-step menu (Step 1 difficulty / Step 2 how-to / Step 3 start) — the hub's
+     game-start pop-up is the only start menu. The pause screen offers the pop-up's
+     choices: difficulty (Easy / Normal / Hard, same sublabels as the pop-up),
+     How to play, Rules, Feedback, Resume, New Game, Exit. Difficulty is locked
+     while a Duel is active (S8 — the challenger picked it). Changing difficulty
+     starts a fresh board at that level. The clock pauses while this is open and
+     restarts on Resume (in Take turns only if it is still your turn). "Passing the phone" / solo play is untouched. -->
+<div class="overlay" id="pauseOverlay" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+  <div class="sheet" style="text-align:center">
+    <div class="close-row"><h2 id="pauseTitle">Paused</h2><button class="icon-btn" id="pauseCloseX" aria-label="Resume">✕</button></div>
+    <h3 style="margin-top:10px">Difficulty</h3>
+    <div class="seg" id="pauseDiffSeg" role="group" aria-label="Difficulty">
+      <button type="button" data-pdiff="easy" class="diff-btn">Easy <small>6 pairs • cosy</small></button>
+      <button type="button" data-pdiff="medium" class="diff-btn">Normal <small>8 pairs • classic</small></button>
+      <button type="button" data-pdiff="hard" class="diff-btn">Hard <small>12 pairs • all of them</small></button>
+    </div>
+    <p id="pauseDiffNote" style="font-size:13px">Starts a fresh board at this level.</p>
+    <div class="end-grid" style="display:grid;gap:8px;margin-top:14px">
+      <button class="btn btn-tier1" id="pauseResume" type="button">Resume</button>
+      <button class="btn btn-tier2" id="pauseNewGame" type="button">New Game</button>
+      <button class="btn btn-tier2" id="pauseHow" type="button">How to play</button>
+      <button class="btn btn-tier2" id="pauseRules" type="button">Rules</button>
+      <button class="btn btn-tier2" id="pauseFeedback" type="button">Feedback</button>
+      <button class="btn btn-tier2 btn-full" id="pauseExit" type="button">Exit</button>
+    </div>
+    <p id="pauseExitHint" style="font-size:13px;margin-top:10px" hidden>Tap &larr; Back above the game to leave.</p>
+  </div>
+</div>
+
+<!-- MM-DUEL-2026-11-26: Duel a friend — friend picker, mode picker, match list -->
+<div class="overlay" id="duelOverlay" role="dialog" aria-modal="true" aria-labelledby="duelTitle">
+  <div class="sheet" style="text-align:left">
+    <div class="close-row"><h2 id="duelTitle">Duel a friend</h2><button class="icon-btn" data-close="duelOverlay" aria-label="Close duel">✕</button></div>
+    <p id="duelStatus" style="font-weight:800"></p>
+    <div id="duelFriends"></div>
+    <div id="duelModes"></div>
+    <p id="duelConfirm" style="font-weight:800;text-align:center;margin:12px 0 0"></p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+      <button class="btn btn-primary" id="duelSend" type="button" style="flex:1">Send challenge</button>
+      <button class="btn btn-ghost" id="duelCancel" type="button">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<div class="confetti" id="confetti" aria-hidden="true"></div>
+
+<script>
+(function(){
+"use strict";
+// ---------- Arcade Match icons (Holo picked 2026-12-01 15:26:54) ----------
+// ARCADE-MATCH-2026-12-01: regular (non-seasonal) spin-off, built on
+// the live base file (cf584f7e) — same matching mechanics, new art + copy.
+// The 12 icons are Holo's picks, in her tap order: Lightning, Cherry, Mushroom, Bomb,
+// Shield, UFO, Robot, Joystick, Coin, Dice, Ghost, Duck. Board: Easy = first 6,
+// Normal = first 8, Hard = all 12 — see newGame (in-order slice, not a random subset).
+// The 7 new icons (Lightning, Cherry, Mushroom, Bomb, Shield, UFO, Robot) are code-drawn
+// SVG from the per-icon pick page (arcade-match-icons-more-2026-12-01.html, md5 4753f12c),
+// extracted verbatim; the 5 set-C icons (Joystick, Coin, Dice, Ghost, Duck) are verbatim
+// from .monster-match-regular-set-c/icons.json (byte-identical). No picker — this is the deck.
+// ARCADE-MATCH-DUCK-CARD-BACK-2026-12-01: the card back is the approved yellow duck on
+// deep purple #6b21a8 — back-duck.png md5 e317c366, verbatim (Kenney Shooting Gallery
+// duck_outline_yellow.png, 114x109, CC0; duck 175px centred in 256x256). Same back as
+// Merry Match's regular state; Holo can change it.
+var DUCK_BACK = 'data:image/png;base64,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';
+var ICONS = [
+ {id:'lightning', name:'Lightning', svg:'<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true"><path d="M 70 10 L 32 66 L 54 66 L 46 110 L 90 50 L 66 50 Z" fill="#ffd500" stroke="#ff7a1f" stroke-width="3" stroke-linejoin="round"/><path d="M 66 22 L 46 62 L 58 62 L 54 92 L 74 56 L 62 56 Z" fill="#fff3b0" opacity=".8"/></svg>'},
+ {id:'cherry', name:'Cherry', svg:'<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true"><path d="M 46 64 Q 54 40 76 28" fill="none" stroke="#2e9e4f" stroke-width="5" stroke-linecap="round"/><path d="M 78 72 Q 80 48 76 28" fill="none" stroke="#2e9e4f" stroke-width="5" stroke-linecap="round"/><path d="M 76 28 Q 92 18 96 30 Q 86 40 76 28 Z" fill="#8cff00"/><circle cx="44" cy="82" r="19" fill="#ff2d55"/><circle cx="78" cy="86" r="16" fill="#ff2d55"/><circle cx="37" cy="75" r="5" fill="#fff" opacity=".6"/><circle cx="72" cy="80" r="4" fill="#fff" opacity=".6"/></svg>'},
+ {id:'mushroom', name:'Mushroom', svg:'<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true"><path d="M 46 72 L 74 72 L 71 96 Q 71 104 60 104 Q 49 104 49 96 Z" fill="#f2e9ff"/><path d="M 16 64 Q 16 26 60 26 Q 104 26 104 64 Q 104 72 94 72 L 26 72 Q 16 72 16 64 Z" fill="#ff2d55"/><circle cx="40" cy="48" r="7" fill="#fff"/><circle cx="62" cy="40" r="8" fill="#fff"/><circle cx="82" cy="50" r="6" fill="#fff"/><ellipse cx="60" cy="88" rx="7" ry="9" fill="#e8dcc8" opacity=".7"/></svg>'},
+ {id:'bomb', name:'Bomb', svg:'<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true"><path d="M 76 48 Q 88 34 82 22" fill="none" stroke="#ffc93c" stroke-width="6" stroke-linecap="round"/><circle cx="82" cy="18" r="6" fill="#ffd500"/><path d="M 82 8 L 82 4 M 82 28 L 82 32 M 72 18 L 68 18 M 92 18 L 96 18" stroke="#ffd500" stroke-width="3" stroke-linecap="round"/><circle cx="56" cy="74" r="32" fill="#2a1450"/><ellipse cx="44" cy="62" rx="9" ry="6" fill="#fff" opacity=".45" transform="rotate(-24 44 62)"/><rect x="66" y="42" width="12" height="10" rx="2" fill="#8a6d2b" transform="rotate(35 72 47)"/></svg>'},
+ {id:'shield', name:'Shield', svg:'<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true"><path d="M 60 12 L 98 26 L 98 60 Q 98 92 60 108 Q 22 92 22 60 L 22 26 Z" fill="#00e5ff"/><path d="M 60 24 L 88 34 L 88 58 Q 88 82 60 96 Q 32 82 32 58 L 32 34 Z" fill="#0099bb"/><path d="M 60 40 L 65.5 55.5 L 82 55.5 L 68.5 65 L 73.5 81 L 60 71.5 L 46.5 81 L 51.5 65 L 38 55.5 L 54.5 55.5 Z" fill="#ffd500"/></svg>'},
+ {id:'ufo', name:'UFO', svg:'<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true"><path d="M 38 72 Q 38 42 60 42 Q 82 42 82 72 Z" fill="#00e5ff"/><ellipse cx="60" cy="72" rx="10" ry="4" fill="#fff" opacity=".5"/><ellipse cx="60" cy="76" rx="46" ry="15" fill="#8cff00"/><circle cx="34" cy="76" r="4.5" fill="#ff2d55"/><circle cx="60" cy="80" r="4.5" fill="#ffd500"/><circle cx="86" cy="76" r="4.5" fill="#ff2d55"/><path d="M 48 88 L 72 88 L 64 104 L 56 104 Z" fill="#ffd500" opacity=".55"/></svg>'},
+ {id:'robot', name:'Robot', svg:'<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true"><path d="M 60 34 L 60 22" stroke="#b8c4d8" stroke-width="6" stroke-linecap="round"/><circle cx="60" cy="16" r="7" fill="#ff2d55"/><rect x="22" y="52" width="7" height="18" rx="3" fill="#8a97ad"/><rect x="91" y="52" width="7" height="18" rx="3" fill="#8a97ad"/><rect x="30" y="34" width="60" height="50" rx="12" fill="#b8c4d8"/><circle cx="46" cy="56" r="7" fill="#2a1450"/><circle cx="74" cy="56" r="7" fill="#2a1450"/><circle cx="48.5" cy="53.5" r="2.5" fill="#fff"/><circle cx="76.5" cy="53.5" r="2.5" fill="#fff"/><rect x="44" y="70" width="32" height="9" rx="4.5" fill="#2a1450"/><path d="M 52 70 L 52 79 M 60 70 L 60 79 M 68 70 L 68 79" stroke="#b8c4d8" stroke-width="2"/></svg>'},
+ {id:'joystick', name:'Joystick', svg:'<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true" class="icon-anim anim-wiggle"><path d="M 28 80 L 92 80 A 10 10 0 0 1 102 90 L 102 92 A 10 10 0 0 1 92 102 L 28 102 A 10 10 0 0 1 18 92 L 18 90 A 10 10 0 0 1 28 80 Z" fill="#ffc93c"/><path d="M 60 82 L 60 48" fill="none" stroke="#e8e8e8" stroke-width="16" stroke-linecap="round"/><path d="M 37 32 A 23 23 0 1 1 83 32 A 23 23 0 1 1 37 32 Z" fill="#ff2d55"/><path d="M 45 24 A 7 7 0 1 1 59 24 A 7 7 0 1 1 45 24 Z" fill="#ff8a9a"/><path d="M 32 91 A 6 6 0 1 1 44 91 A 6 6 0 1 1 32 91 Z" fill="#2a1450"/><path d="M 76 91 A 6 6 0 1 1 88 91 A 6 6 0 1 1 76 91 Z" fill="#2a1450"/></svg>'},
+ {id:'coin', name:'Coin', svg:'<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true" class="icon-anim anim-spin"><path d="M 18 60 A 42 42 0 1 1 102 60 A 42 42 0 1 1 18 60 Z" fill="#ffc93c"/><path d="M 27 60 A 33 33 0 1 1 93 60 A 33 33 0 1 1 27 60 Z" fill="#e0a800"/><path d="M 32 60 A 28 28 0 1 1 88 60 A 28 28 0 1 1 32 60 Z" fill="#ffc93c"/><text x="60" y="63" font-family="Georgia,serif" font-size="40" font-weight="bold" text-anchor="middle" dominant-baseline="central" fill="#7a5200">$</text><path d="M 38 44 A 8 8 0 1 1 54 44 A 8 8 0 1 1 38 44 Z" fill="rgba(255,255,255,.55)"/></svg>'},
+ {id:'dice', name:'Dice', svg:'<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true" class="icon-anim anim-roll"><path d="M 34 20 L 86 20 A 14 14 0 0 1 100 34 L 100 86 A 14 14 0 0 1 86 100 L 34 100 A 14 14 0 0 1 20 86 L 20 34 A 14 14 0 0 1 34 20 Z" fill="#f2e9ff"/><path d="M 34 20 L 86 20 A 14 14 0 0 1 100 34 L 100 86 A 14 14 0 0 1 86 100 L 34 100 A 14 14 0 0 1 20 86 L 20 34 A 14 14 0 0 1 34 20 Z" fill="none" stroke="#4cc9f0" stroke-width="4" stroke-linecap="butt"/><path d="M 29 38 A 9 9 0 1 1 47 38 A 9 9 0 1 1 29 38 Z" fill="#e62e2e"/><path d="M 73 38 A 9 9 0 1 1 91 38 A 9 9 0 1 1 73 38 Z" fill="#e62e2e"/><path d="M 51 60 A 9 9 0 1 1 69 60 A 9 9 0 1 1 51 60 Z" fill="#e62e2e"/><path d="M 29 82 A 9 9 0 1 1 47 82 A 9 9 0 1 1 29 82 Z" fill="#e62e2e"/><path d="M 73 82 A 9 9 0 1 1 91 82 A 9 9 0 1 1 73 82 Z" fill="#e62e2e"/></svg>'},
+ {id:'ghost', name:'Ghost', svg:'<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true" class="icon-anim anim-float"><path d="M 24 100 L 24 58 L 24 58 A 36 36 0 0 1 96 58 L 96 100 L 84 88 L 72 100 L 60 88 L 48 100 L 36 88 L 24 100 Z" fill="#7fe7f2"/><path d="M 41 58 A 6 6 0 1 1 53 58 A 6 6 0 1 1 41 58 Z" fill="#171021"/><path d="M 67 58 A 6 6 0 1 1 79 58 A 6 6 0 1 1 67 58 Z" fill="#171021"/><path d="M 67.13 77.63 A 8 8 0 0 1 52.87 77.63" fill="none" stroke="#171021" stroke-width="4" stroke-linecap="round"/></svg>'},
+ {id:'duck', name:'Duck', svg:'<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true" class="icon-anim anim-bob"><ellipse cx="58" cy="78" rx="34" ry="24" fill="#ffd93c"/><path d="M 64 44 A 20 20 0 1 1 104 44 A 20 20 0 1 1 64 44 Z" fill="#ffd93c"/><ellipse cx="102" cy="46" rx="12" ry="7" fill="#ff8c00"/><path d="M 84 40 A 4 4 0 1 1 92 40 A 4 4 0 1 1 84 40 Z" fill="#171021"/><ellipse cx="52" cy="76" rx="18" ry="10" fill="#f0b90b"/><path d="M 73 34 A 5 5 0 1 1 83 34 A 5 5 0 1 1 73 34 Z" fill="rgba(255,255,255,.6)"/></svg>'}
+];
+function iconById(id){ for(var i=0;i<ICONS.length;i++){ if(ICONS[i].id===id) return ICONS[i]; } return ICONS[0]; }
+
+// ---------- Settings / storage ----------
+var DIFFS = {
+  easy:   {pairs:6,  cols:4, label:'Easy'},
+  medium: {pairs:8,  cols:4, label:'Normal'},
+  hard:   {pairs:12, cols:6, label:'Hard'}
+};
+function lsGet(k, d){ try{ var v = localStorage.getItem(k); return v===null? d : v; }catch(e){ return d; } }
+function lsSet(k, v){ try{ localStorage.setItem(k, v); }catch(e){} }
+var difficulty = DIFFS[lsGet('am_difficulty','medium')] ? lsGet('am_difficulty','medium') : 'medium';
+var practice = lsGet('am_mode','play') === 'practice';
+var soundOn = lsGet('am_sound','on') !== 'off';
+var rating = 0;
+
+// ---------- Audio (tiny synthesized boops) ----------
+var actx = null;
+function beep(freq, dur, type){
+  if(!soundOn) return;
+  try{
+    if(!actx) actx = new (window.AudioContext||window.webkitAudioContext)();
+    if(actx.state==='suspended') actx.resume();
+    var o = actx.createOscillator(), g = actx.createGain();
+    o.type = type||'sine'; o.frequency.value = freq;
+    g.gain.setValueAtTime(.12, actx.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001, actx.currentTime + (dur||.12));
+    o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + (dur||.12));
+  }catch(e){}
+}
+function sndFlip(){ beep(520,.08,'triangle'); }
+function sndMatch(){ beep(660,.1,'sine'); setTimeout(function(){beep(880,.14,'sine');},90); }
+function sndMiss(){ beep(220,.12,'triangle'); }
+function sndWin(){ [523,659,784,1046].forEach(function(f,i){ setTimeout(function(){beep(f,.18,'sine');}, i*120); }); }
+
+// ---------- Game state ----------
+var boardEl = document.getElementById('board');
+var firstCard=null, lock=false, matched=0, moves=0, score=0, seconds=0, timer=null, started=false, peekUsed=false, deck=[];
+
+function fmt(s){ return Math.floor(s/60)+':'+('0'+(s%60)).slice(-2); }
+function shuffle(a){ for(var i=a.length-1;i>0;i--){ var j=Math.floor(Math.random()*(i+1)); var t=a[i]; a[i]=a[j]; a[j]=t; } return a; }
+
+function updateStats(){
+  var total = DIFFS[difficulty].pairs;
+  document.getElementById('statPairs').textContent = matched+'/'+total;
+  document.getElementById('statMoves').textContent = moves;
+  document.getElementById('statTime').textContent = practice ? '—' : fmt(seconds);
+  document.getElementById('statScore').textContent = practice ? '—' : score;
+  document.getElementById('progressBar').style.width = (total? (matched/total*100):0)+'%';
+}
+function updateBestLine(){
+  var el = document.getElementById('bestLine');
+  if(practice){ el.innerHTML = 'Practice games don\'t change your best scores.'; return; }
+  var raw = lsGet('am_best_'+difficulty, null);
+  if(raw){ try{ var b = JSON.parse(raw); el.innerHTML = 'Best on '+DIFFS[difficulty].label+': <strong>'+b.score+' pts</strong> • '+b.moves+' moves • '+fmt(b.time); return; }catch(e){} }
+  el.innerHTML = 'No best score yet on '+DIFFS[difficulty].label+' — be the first!';
+}
+function setMessage(t){ document.getElementById('message').textContent = t; }
+
+function iconById(id){ for(var i=0;i<ICONS.length;i++){ if(ICONS[i].id===id) return ICONS[i]; } return ICONS[0]; }
+
+function newGame(forcedDeck){
+  /* MM-DUEL-2026-11-26: mmDuelStarting is set while a Duel round is being dealt — clearing then would wipe the match just opened. */
+  if(!mmDuelStarting){ try{ mmDuelClear(); }catch(e){} }
+  mmSuppressWinOverlay = false;
+  clearInterval(timer); timer=null; started=false; seconds=0; moves=0; score=0; matched=0; firstCard=null; lock=false; peekUsed=false;
+  var cfg = DIFFS[difficulty];
+  var chosen = ICONS.slice(0, cfg.pairs); /* ARCADE-MATCH-2026-12-01: Easy = first 6, Normal = first 8, Hard = all 12 — in Holo's picked order, not a random subset; card positions still shuffle below. */
+  /* MM-DUEL-2026-11-26: a Duel game plays a stored deck (icon id order) instead of a fresh shuffle. */
+  deck = forcedDeck ? forcedDeck.map(function(id){ return iconById(id); }) : shuffle(chosen.concat(chosen));
+  boardEl.className = 'board cols-'+cfg.cols;
+  boardEl.innerHTML = '';
+  deck.forEach(function(m, idx){
+    var btn = document.createElement('button');
+    btn.type='button'; btn.className='card'; btn.dataset.monster=m.id; btn.dataset.idx=idx;
+    btn.setAttribute('role','gridcell');
+    btn.setAttribute('aria-label','Hidden card '+(idx+1)+'. Tap/click to flip.');
+    btn.innerHTML = '<span class="card-inner">'
+      + '<span class="face face-back"><img class="back-img" src="'+DUCK_BACK+'" alt=""></span>'
+      + '<span class="face face-front">'+m.svg+'<span class="monster-name">'+m.name+'</span></span>'
+      + '</span>';
+    btn.addEventListener('click', function(){ flip(btn, m); });
+    boardEl.appendChild(btn);
+  });
+  document.getElementById('practiceBanner').classList.toggle('show', practice);
+  document.getElementById('hintBtn').textContent = practice ? 'Hint (free)' : 'Hint (−25)';
+  document.getElementById('peekBtn').textContent = practice ? 'Peek (free)' : 'Peek (−50)';
+  updateStats(); updateBestLine();
+  setMessage(practice ? 'Practice time! Flip any card — no rush at all.' : 'Pick a card to start — good luck, arcade ace!');
+}
+
+function startTimer(){
+  if(practice || timer) return;
+  timer = setInterval(function(){ seconds++; document.getElementById('statTime').textContent = fmt(seconds); }, 1000);
+}
+
+function flip(btn, m){
+  if(lock || btn.classList.contains('flipped') || btn.classList.contains('matched')) return;
+  /* MM-DUEL-2026-11-26: in Take turns you can only flip on your own turn. */
+  if(typeof mmDuelTakeTurnsActive === 'function' && mmDuelTakeTurnsActive() && !mmDuelMyTurn()){ setMessage('Waiting on ' + mmOppName() + '. It is their turn.'); return; }
+  if(!started){ started=true; startTimer(); }
+  sndFlip();
+  btn.classList.add('flipped');
+  btn.setAttribute('aria-label', m.name);
+  if(!firstCard){ firstCard = {btn:btn, m:m}; return; }
+  moves++; updateStats();
+  var first = firstCard; firstCard=null;
+  if(first.m.id === m.id){
+    setTimeout(function(){
+      first.btn.classList.add('matched'); btn.classList.add('matched');
+      first.btn.setAttribute('aria-label', m.name+' — matched');
+      btn.setAttribute('aria-label', m.name+' — matched');
+      matched++; try{ mmDuelPairResolved(first, btn); }catch(e){}
+      if(!practice) score += 100;
+      sndMatch(); updateStats();
+      if(matched === DIFFS[difficulty].pairs){ win(); }
+      else setMessage('Match! That\'s '+m.name+' — '+matched+' of '+DIFFS[difficulty].pairs+' pairs found!');
+    }, 260);
+  } else {
+    lock = true;
+    setTimeout(function(){
+      first.btn.classList.add('shake'); btn.classList.add('shake'); sndMiss();
+      setTimeout(function(){
+        first.btn.classList.remove('flipped','shake'); btn.classList.remove('flipped','shake');
+        first.btn.setAttribute('aria-label','Hidden card '+(+first.btn.dataset.idx+1)+'. Tap/click to flip.');
+        btn.setAttribute('aria-label','Hidden card '+(+btn.dataset.idx+1)+'. Tap/click to flip.');
+        lock=false;
+        try{ mmDuelPairMissed(first, btn); }catch(e){}
+      }, 380);
+    }, 520);
+    setMessage('Not quite — remember where '+first.m.name+' and '+m.name+' are hiding!');
+  }
+}
+
+function win(){
+  /* MM-DUEL-2026-11-26: in Take turns the board clearing ends the Duel, not a solo win — no bonus, no best save, no win overlay here; the Duel block shows the result. */
+  if(typeof mmDuelTakeTurnsActive === 'function' && mmDuelTakeTurnsActive()){ mmDuelTakeTurnsCleared(); return; }
+  clearInterval(timer); timer=null; sndWin();
+  var total = DIFFS[difficulty].pairs;
+  var stars = 1, bonus = 0;
+  if(!practice){
+    var par = total*2; // perfect-ish moves benchmark
+    bonus = Math.max(0, (par*3 - moves)*10) + Math.max(0, 300 - seconds*2);
+    bonus = Math.max(0, Math.round(bonus));
+    score += bonus;
+    if(moves <= par) stars = 3; else if(moves <= par*1.7) stars = 2; else stars = 1;
+    updateStats();
+  } else { stars = 3; }
+  document.getElementById('winScore').textContent = practice ? '★' : score;
+  document.getElementById('winMoves').textContent = moves;
+  document.getElementById('winTime').textContent = practice ? 'Relaxed' : fmt(seconds);
+  document.getElementById('winStars').textContent = '★'.repeat(stars) + '☆'.repeat(3-stars);
+  document.getElementById('winSub').textContent = practice
+    ? 'Lovely practising! Ready to try Play & Score when you are.'
+    : (bonus>0 ? 'Includes a +'+bonus+' speed & memory bonus. Brilliant!' : 'Every icon found its twin. Brilliant memory!');
+  var bestEl = document.getElementById('winBest');
+  if(practice || mmDuelActive()){ bestEl.textContent=''; }
+  else {
+    var raw = lsGet('am_best_'+difficulty, null), isBest=false;
+    if(raw){ try{ var b=JSON.parse(raw); if(score>b.score) isBest=true; }catch(e){ isBest=true; } } else isBest=true;
+    if(isBest){ lsSet('am_best_'+difficulty, JSON.stringify({score:score, moves:moves, time:seconds})); bestEl.textContent='New best score on '+DIFFS[difficulty].label+'!'; }
+    else bestEl.textContent='';
+    updateBestLine();
+  }
+  /* MM-DUEL-2026-11-26: remember the board just played (for Beat my score challenges and rematches), then hand the win to the Duel block, which submits a Duel score or auto-sends a rematch challenge. */
+  if(!practice){ mmLastWin = { deck: mmDeckIds(), difficulty: difficulty, score: score, moves: moves, time: seconds }; }
+  var wd = document.getElementById('winDuel'); if(wd) wd.textContent = 'Duel'; mmRematchReady = false;
+  try{ mmDuelOnWin(); }catch(e){}
+  var played = parseInt(lsGet('am_games','0'),10)||0; lsSet('am_games', String(played+1));
+  confettiBurst();
+  setTimeout(function(){ if(!mmSuppressWinOverlay) openOverlay('winOverlay'); }, 650);
+}
+
+function confettiBurst(){
+  if(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  var c = document.getElementById('confetti'); c.innerHTML=''; c.classList.add('show');
+  var colors=['#FF7A1F','#FFC93C','#8B5CF6','#2ED3B7','#FF6B9D','#7ED957'];
+  for(var i=0;i<60;i++){
+    var p=document.createElement('i');
+    p.style.left = Math.random()*100+'%';
+    p.style.background = colors[i%colors.length];
+    p.style.animationDuration = (1.4+Math.random()*1.4)+'s';
+    p.style.animationDelay = (Math.random()*.4)+'s';
+    p.style.transform = 'rotate('+(Math.random()*360)+'deg)';
+    c.appendChild(p);
+  }
+  setTimeout(function(){ c.classList.remove('show'); c.innerHTML=''; }, 3400);
+}
+
+// Hint & Peek
+document.getElementById('hintBtn').addEventListener('click', function(){
+  /* MM-DUEL-2026-11-26: no hints in Take turns — pure memory, or the opponent gets free information. */
+  if(typeof mmDuelTakeTurnsActive === 'function' && mmDuelTakeTurnsActive()){ setMessage('No hints in Take turns. Pure memory!'); return; }
+  var cards = Array.prototype.slice.call(boardEl.querySelectorAll('.card:not(.matched):not(.flipped)'));
+  // find a pair among hidden cards
+  var byId = {};
+  cards.forEach(function(c){ (byId[c.dataset.monster] = byId[c.dataset.monster]||[]).push(c); });
+  var pair=null;
+  Object.keys(byId).some(function(k){ if(byId[k].length>=2){ pair=byId[k]; return true; } return false; });
+  if(!pair){ // maybe one is already flipped
+    if(firstCard){
+      var match = cards.filter(function(c){ return c.dataset.monster===firstCard.m.id; });
+      if(match.length) pair=[firstCard.btn, match[0]];
+    }
+  }
+  if(!pair){ setMessage('No hint needed right now — flip a card first!'); return; }
+  if(!practice){ score = Math.max(0, score-25); }
+  beep(740,.1,'sine');
+  pair.forEach(function(c){ c.classList.add('hint-glow'); });
+  setMessage('Psst — those two glowing cards are a pair!');
+  setTimeout(function(){ pair.forEach(function(c){ c.classList.remove('hint-glow'); }); }, 1600);
+  updateStats();
+});
+document.getElementById('peekBtn').addEventListener('click', function(){
+  if(lock) return;
+  /* MM-DUEL-2026-11-26: no peeking in Take turns — pure memory. */
+  if(typeof mmDuelTakeTurnsActive === 'function' && mmDuelTakeTurnsActive()){ setMessage('No peeking in Take turns. Pure memory!'); return; }
+  if(!practice){ score = Math.max(0, score-50); updateStats(); }
+  beep(880,.1,'sine');
+  var hidden = boardEl.querySelectorAll('.card:not(.matched)');
+  hidden.forEach(function(c){ c.classList.add('flipped'); });
+  setMessage('Quick peek — memorise fast!');
+  lock = true;
+  setTimeout(function(){
+    hidden.forEach(function(c){ if(c!== (firstCard&&firstCard.btn)) c.classList.remove('flipped'); });
+    // keep the currently selected first card flipped
+    if(firstCard) firstCard.btn.classList.add('flipped');
+    else hidden.forEach(function(c){ if(!c.classList.contains('matched')) c.classList.remove('flipped'); });
+    lock=false;
+    setMessage('Peek over! Where were they all?');
+  }, 3000);
+});
+
+// Controls
+document.querySelectorAll('.diff-btn').forEach(function(b){
+  if(b.dataset.diff===difficulty) b.classList.add('active');
+  b.addEventListener('click', function(){
+    difficulty = b.dataset.diff; lsSet('am_difficulty', difficulty);
+    document.querySelectorAll('.diff-btn').forEach(function(x){ x.classList.toggle('active', x===b); });
+    beep(600,.08,'triangle'); showStep(2);
+  });
+});
+
+document.getElementById('newGameBtn').addEventListener('click', function(){ beep(600,.08,'triangle'); newGame(); });
+var soundBtn = document.getElementById('soundBtn');
+function paintSound(){ soundBtn.textContent = soundOn ? 'Sound On' : 'Sound Off'; soundBtn.setAttribute('aria-pressed', String(soundOn)); }
+paintSound();
+soundBtn.addEventListener('click', function(){ soundOn=!soundOn; lsSet('am_sound', soundOn?'on':'off'); paintSound(); if(soundOn) sndFlip(); });
+
+// Overlays
+function openOverlay(id){ document.getElementById(id).classList.add('open'); }
+function closeOverlay(id){ document.getElementById(id).classList.remove('open'); }
+window.openOverlay = openOverlay;
+document.querySelectorAll('[data-close]').forEach(function(el){
+  el.addEventListener('click', function(){ closeOverlay(el.dataset.close); });
+});
+document.querySelectorAll('.overlay').forEach(function(ov){
+  ov.addEventListener('click', function(e){ if(e.target===ov && ov.id!=='winOverlay' && ov.id!=='pauseOverlay') ov.classList.remove('open'); });
+});
+document.addEventListener('keydown', function(e){
+  if(e.key==='Escape') document.querySelectorAll('.overlay.open').forEach(function(o){ if(o.id!=='winOverlay' && o.id!=='pauseOverlay') o.classList.remove('open'); });
+});
+document.getElementById('startRules').addEventListener('click', function(){ openOverlay('rulesOverlay'); });
+document.getElementById('startFeedback').addEventListener('click', function(){ openOverlay('feedbackOverlay'); });
+document.getElementById('winAgain').addEventListener('click', function(){ closeOverlay('winOverlay'); newGame(); });
+document.getElementById('winStartOver').addEventListener('click', function(){ closeOverlay('winOverlay'); openPause(); });
+document.getElementById('winExit').addEventListener('click', function(){ closeOverlay('winOverlay'); openPause(); });
+/* MM-DUEL-2026-11-26: Invite friends is greyed out until launch (Holo 2026-11-26 10:36/10:39).
+   INVITE_LIVE flips to true at go-live: the label becomes "Invite friends" and the share
+   handler below goes live. While false the button reads only "Coming soon", is disabled,
+   and tapping it does nothing. The handler itself is unchanged. */
+var INVITE_LIVE = false;
+function paintInvite(){
+  var b = document.getElementById('winInvite');
+  if(!b) return;
+  if(INVITE_LIVE){ b.disabled = false; b.textContent = 'Invite friends'; }
+  else { b.disabled = true; b.textContent = 'Coming soon'; }
+}
+paintInvite();
+document.getElementById('winInvite').addEventListener('click', function(){
+  if(!INVITE_LIVE) return;
+  var url = location.href.split('?')[0].split('#')[0];
+  var msg = document.getElementById('winInviteMsg');
+  function done(){ if(msg){ msg.hidden = false; msg.textContent = 'Link copied \u2014 send it to a friend!'; } }
+  try {
+    if (navigator.share) { navigator.share({title:'Arcade Match', text:'Can you beat my Arcade Match score?', url:url}).then(done).catch(function(){}); return; }
+    if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(url).then(done).catch(done); return; }
+    var ta=document.createElement('textarea'); ta.value=url; document.body.appendChild(ta); ta.select();
+    try{ document.execCommand('copy'); }catch(e){}
+    document.body.removeChild(ta); done();
+  } catch(e){ done(); }
+});
+document.getElementById('winDuel').addEventListener('click', function(){
+  if(mmRematchReady){ mmRematchReady = false; mmRematch(); return; }
+  mmEnterDuel();
+});
+
+// Tutorial — the walkthrough IS the How to Play (Holo 2026-11-25 00:13):
+// no separate text How to Play anywhere. Tap/click the card to keep going;
+// no Next button (a tap on a choice opens the next step).
+var tutStep = 0;
+var TUT_CARDS = Array.prototype.slice.call(document.querySelectorAll('#tutOne .vtut-card'));
+function paintTut(){
+  TUT_CARDS.forEach(function(c, i){ c.classList.toggle('on', i === tutStep); });
+  document.querySelectorAll('#tutDots i').forEach(function(d, i){ d.classList.toggle('on', i === tutStep); });
+}
+function tutAdvance(){
+  if (tutStep < TUT_CARDS.length - 1) { tutStep++; paintTut(); }
+  else { try { lsSet('am_tutorial_seen', '1'); } catch(e){} if (mmPauseReturn) { resumeFromTutorial(); return; } showStep(3); }
+}
+function tutGoBack(){
+  if (tutStep > 0) { tutStep--; paintTut(); }
+  else if (mmPauseReturn) { resumeFromTutorial(); }
+  else showStep(1);
+}
+document.getElementById('tutOne').addEventListener('click', function(){ tutAdvance(); });
+document.getElementById('tutStepBack').addEventListener('click', function(){ tutGoBack(); });
+document.getElementById('tutSkip').addEventListener('click', function(){ try { lsSet('am_tutorial_seen', '1'); } catch(e){} if (mmPauseReturn) { resumeFromTutorial(); return; } showStep(3); });
+paintTut();
+
+// Feedback
+document.querySelectorAll('#ratingRow button').forEach(function(b){
+  b.addEventListener('click', function(){
+    rating = +b.dataset.r;
+    document.querySelectorAll('#ratingRow button').forEach(function(x){ x.classList.toggle('sel', +x.dataset.r<=rating); });
+  });
+});
+document.getElementById('fbSave').addEventListener('click', function(){
+  var entry = {rating:rating, type:document.getElementById('fbType').value, text:document.getElementById('fbText').value, at:new Date().toISOString(), game:'Arcade Match'};
+  var all=[]; try{ all=JSON.parse(lsGet('am_feedback','[]')); }catch(e){}
+  all.push(entry); lsSet('am_feedback', JSON.stringify(all));
+  /* Also save to the shared Arcade feedback log so this shows in the hub Reviews page. */
+  try { var shared = JSON.parse(localStorage.getItem("holos-arcade-feedback") || "[]"); if (!Array.isArray(shared)) shared = []; shared.push({ game: "arcade-match", rating: entry.rating||0, text: entry.text||"", tag: entry.type||"", mode: "real", level: "", difficulty: "", score: 0, device: (navigator.userAgent||"").slice(0,120), playTime: 0, timestamp: new Date().toISOString() }); localStorage.setItem("holos-arcade-feedback", JSON.stringify(shared)); } catch(e){}
+  document.getElementById('fbDone').style.display='block'; beep(880,.12,'sine');
+});
+document.getElementById('fbCopy').addEventListener('click', function(){
+  var txt = 'Arcade Match feedback ('+(rating? rating+'/5 stars' : 'no rating')+') — '+document.getElementById('fbType').value+': '+document.getElementById('fbText').value;
+  var btn=this;
+  function done(){ btn.textContent='Copied!'; setTimeout(function(){ btn.textContent='Copy message'; },1800); }
+  if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(txt).then(done).catch(done); }
+  else {
+    var ta=document.createElement('textarea'); ta.value=txt; document.body.appendChild(ta); ta.select();
+    try{ document.execCommand('copy'); }catch(e){} document.body.removeChild(ta); done();
+  }
+});
+
+// ---------- Menu flow (GAME-MENU-STRUCTURE) ----------
+var menuStep = 1;
+function showStep(n){
+  menuStep = n;
+  ['Difficulty','Tutorial','Start'].forEach(function(name, i){
+    var s = document.getElementById('step' + name);
+    if (s) s.classList.toggle('active', i + 1 === n);
+  });
+  if (n === 2) { tutStep = 0; paintTut(); }
+  if (n === 3) paintStart();
+  try { document.documentElement.scrollTop = 0; document.body.scrollTop = 0; } catch(e){}
+}
+function showMenu(step){
+  try{ mmDuelClear(); }catch(e){}
+  document.getElementById('gameView').hidden = true;
+  document.getElementById('menuView').hidden = false;
+  document.body.classList.remove('playing');document.documentElement.classList.remove('playing'); /* MONSTER-NOSCROLL-2026-11-25: unlock page scroll back in the menu */
+  showStep(step || 3);
+}
+function startGame(){
+  document.getElementById('menuView').hidden = true;
+  document.getElementById('gameView').hidden = false;
+  document.body.classList.add('playing');document.documentElement.classList.add('playing'); /* MONSTER-NOSCROLL-2026-11-25: lock page scroll during gameplay */
+  newGame();
+}
+function paintStart(){
+  var sum = document.getElementById('startSummary');
+  if (sum) sum.textContent = DIFFS[difficulty].label;
+  paintStartSound();
+}
+function paintStartSound(){
+  var b = document.getElementById('startSoundBtn');
+  if (b) { b.textContent = soundOn ? 'Sound On' : 'Sound Off'; b.setAttribute('aria-pressed', String(soundOn)); }
+}
+document.getElementById('startBack').addEventListener('click', function(){ showStep(2); });
+document.getElementById('startChange').addEventListener('click', function(){ showStep(1); });
+document.getElementById('startSoundBtn').addEventListener('click', function(){ soundOn=!soundOn; lsSet('am_sound', soundOn?'on':'off'); paintSound(); paintStartSound(); if(soundOn) sndFlip(); });
+document.getElementById('startBtn').addEventListener('click', function(){ practice = false; lsSet('am_mode','play'); beep(600,.08,'triangle'); startGame(); });
+// MONSTER-GOT-IT-PLAYS-2026-11-25: "Got it — let's play!" starts the game (same as Start); the data-close handler still closes the overlay first
+// MONSTER-TUTORIAL-CLEANUP-2026-11-25: no mode step any more — Got it starts Play & Score, like Start
+document.getElementById('rulesGotIt').addEventListener('click', function(){ practice = false; lsSet('am_mode','play'); beep(600,.08,'triangle'); startGame(); });
+document.getElementById('startPracticeBtn').addEventListener('click', function(){
+  practice = true; lsSet('am_mode','practice'); beep(600,.08,'triangle'); startGame();
+});
+document.getElementById('exitGameBtn').addEventListener('click', function(){ openPause(); });
+
+/* Phase 1 Class 2: pause screen — see the #pauseOverlay comment in the markup.
+   After START, Exit / Start Over / win Exit open this instead of the old 3-step
+   menu (showMenu is now reachable only from a direct open, before START, and
+   from the menu flow itself). The Duel is NOT cleared on pause — Resume returns
+   to the same board with the Duel intact (previously Exit silently dropped the
+   local Duel). The clock pauses here; Resume restarts it, except in Take turns
+   where it restarts only if it is still your turn. */
+var mmPauseReturn = false; /* tutorial opened from pause — return to the game, not the menu */
+var mmPausedWithTimer = false;
+function mmResumeTimer(){
+  if (!mmPausedWithTimer) return;
+  mmPausedWithTimer = false;
+  if (practice || !started || matched >= DIFFS[difficulty].pairs) return;
+  /* Take turns: the clock only runs on my turn — never restart it on the opponent's turn. */
+  if (typeof mmDuelTakeTurnsActive === 'function' && mmDuelTakeTurnsActive()
+      && !(typeof mmDuelMyTurn === 'function' && mmDuelMyTurn())) return;
+  startTimer();
+}
+function paintPauseDiff(){
+  var inDuel = (typeof mmDuelActive === 'function' && mmDuelActive());
+  document.querySelectorAll('#pauseDiffSeg .diff-btn').forEach(function(b){
+    b.classList.toggle('active', b.dataset.pdiff === difficulty);
+    b.disabled = inDuel;
+  });
+  var note = document.getElementById('pauseDiffNote');
+  if (note) note.textContent = inDuel ? 'Difficulty is set for this Duel.' : 'Starts a fresh board at this level.';
+  var ng = document.getElementById('pauseNewGame');
+  if (ng) ng.disabled = inDuel;
+}
+function openPause(){
+  /* Pause the clock while the pause screen is open (Take turns included — Resume
+     restarts it only if it is still my turn; see mmResumeTimer). */
+  if (timer) { clearInterval(timer); timer = null; mmPausedWithTimer = true; }
+  else mmPausedWithTimer = false;
+  paintPauseDiff();
+  var h = document.getElementById('pauseExitHint'); if (h) h.hidden = true;
+  openOverlay('pauseOverlay');
+}
+function closePause(){ closeOverlay('pauseOverlay'); }
+function resumeGame(){ closePause(); mmResumeTimer(); }
+function resumeFromTutorial(){
+  mmPauseReturn = false;
+  document.getElementById('menuView').hidden = true;
+  document.getElementById('gameView').hidden = false;
+  mmResumeTimer();
+}
+function openTutorialFromPause(){
+  mmPauseReturn = true;
+  closePause();
+  document.getElementById('gameView').hidden = true;
+  document.getElementById('menuView').hidden = false;
+  showStep(2);
+}
+function pauseExit(){
+  if (window.parent && window.parent !== window) {
+    try { window.parent.postMessage({ type: 'holo-game-exit', game: 'arcade-match' }, '*'); } catch (e) {}
+    var h = document.getElementById('pauseExitHint'); if (h) h.hidden = false;
+    return;
+  }
+  try { window.location.href = '../games-hub/'; } catch (e) {}
+}
+document.querySelectorAll('#pauseDiffSeg .diff-btn').forEach(function(b){
+  b.addEventListener('click', function(){
+    if (b.disabled) return;
+    if (b.dataset.pdiff === difficulty) return;
+    difficulty = b.dataset.pdiff; lsSet('am_difficulty', difficulty);
+    document.querySelectorAll('.diff-btn').forEach(function(x){ x.classList.toggle('active', x.dataset.diff === difficulty); });
+    beep(600,.08,'triangle');
+    closePause(); mmPausedWithTimer = false;
+    newGame();
+  });
+});
+document.getElementById('pauseResume').addEventListener('click', resumeGame);
+document.getElementById('pauseCloseX').addEventListener('click', resumeGame);
+document.getElementById('pauseOverlay').addEventListener('click', function(e){ if (e.target === this) resumeGame(); });
+document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && document.getElementById('pauseOverlay').classList.contains('open')) resumeGame(); });
+document.getElementById('pauseNewGame').addEventListener('click', function(){
+  if (this.disabled) return;
+  closePause(); mmPausedWithTimer = false;
+  beep(600,.08,'triangle'); newGame();
+});
+document.getElementById('pauseHow').addEventListener('click', openTutorialFromPause);
+document.getElementById('pauseRules').addEventListener('click', function(){ openOverlay('rulesOverlay'); });
+document.getElementById('pauseFeedback').addEventListener('click', function(){ openOverlay('feedbackOverlay'); });
+document.getElementById('pauseExit').addEventListener('click', pauseExit);
+
+
+// Go! — menu flow first; hub practice warm-up (?practice=1) skips straight into a practice game
+/* MONSTER-HUBSTART-SKIP-2026-11-27 (Holo 2026-11-27 17:36 "ONLY ONE START" + 19:18): hubstart=1 means the hub's game-start pop-up already collected the difficulty (the pop-up writes am_difficulty; this file reads it on load) and the player hit START there — skip the game's own 3-step menu (Step 1 difficulty, Step 2 tutorial, Step 3 start) and go straight into the board. Direct opens (no hubstart) still land on Step 1. Practice warm-up (?practice=1) keeps its own skip. Duel entry (?match=/?challenge=/?rematch=, mmBootCheck below) is untouched. */
+var __mmHubStart = (function(){ try { var q = new URLSearchParams(window.location.search); return q.get('hubstart') === '1' || q.get('solo') === '1'; } catch(e){ return false; } })(); /* Phase 1 D5: accept both ?hubstart=1 and ?solo=1, like the newest games. The hubstart skip itself (MONSTER-HUBSTART-SKIP-2026-11-27) is unchanged. */
+if (__mmHubStart) { window.__mmHubStart = true; try { document.documentElement.classList.add('arcade-match-hubstart'); } catch(e){} } /* Phase 1 S7: hubstart hides the game's own difficulty picker + Practice button (settings live ONLY in the hub pop-up) */
+if (window.__holoPractice) { practice = true; startGame(); }
+else if (__mmHubStart) { startGame(); }
+else { showMenu(1); }
+window.addEventListener('holo-practice-on', function(){
+  if (document.getElementById('gameView').hidden) { practice = true; startGame(); }
+});
+/* ============================================================================
+   MM-DUEL-2026-11-26 — Duel a friend (turn-based)
+   Three modes on the turn engine: beat-score (async, default), same-board,
+   take-turns. The live race mode is NOT built here — its card in the mode
+   picker reads only "Coming soon". Hub owns match creation when the game is
+   played inside the hub; standalone play uses this in-game REST block, the
+   same pattern as the Christmas Trivia Duel (auth from localStorage
+   holos-firebase-auth, token refresh via securetoken.googleapis.com).
+   ============================================================================ */
+
+/* --- shared helpers --- */
+var mmDuelGame = null;      /* the live turnMatches row this window is playing */
+var mmLastWin = null;       /* {deck, difficulty, score, moves, time} of the last scored win */
+var mmRematchReady = false; /* win overlay Duel button becomes Rematch */
+var mmRematchPending = null;/* {uid, name, mode} — auto-send a challenge on the next scored win */
+var mmPoll = null;
+var mmFriendList = [];
+var mmPick = { friend: null, mode: 'beat-score' };
+var mmAuth = null;
+var mmDuelStarting = false; /* true while a Duel round is being dealt — newGame must not clear the match */
+var mmSuppressWinOverlay = false; /* same-board entry run: the board is done but the Duel is not — no win overlay, the banner explains */
+var mmTTStartedMid = null;  /* mid of the take-turns board currently on screen — stops the poll re-dealing it */
+var mmMyTimeBase = 0;       /* my stored take-turns time when the board opened — seconds adds this session on top */
+
+function mmDuelActive(){ return !!mmDuelGame; }
+function mmIsA(){ return mmDuelGame && mmAuth && mmDuelGame.aUid === mmAuth.uid; }
+function mmMyName(){ return (mmDuelGame && mmAuth && mmDuelGame.aUid === mmAuth.uid) ? mmDuelGame.aName : (mmDuelGame ? mmDuelGame.bName : ''); }
+function mmOppName(){ return (mmDuelGame && mmAuth && mmDuelGame.aUid === mmAuth.uid) ? mmDuelGame.bName : (mmDuelGame ? mmDuelGame.aName : ''); }
+function mmDeckIds(){ return deck.map(function(m){ return m.id; }); }
+function mmShuffleArr(a){ for(var i=a.length-1;i>0;i--){ var j=Math.floor(Math.random()*(i+1)); var t=a[i]; a[i]=a[j]; a[j]=t; } return a; }
+
+function mmTakeTurnsActive(){ return !!(mmDuelGame && mmDuelGame.state && mmDuelGame.state.mode === 'take-turns' && mmDuelGame.status === 'playing'); }
+function mmDuelTakeTurnsActive(){ return mmTakeTurnsActive(); }
+function mmDuelMyTurn(){ return mmTakeTurnsActive() && mmDuelGame.turn === mmAuth.uid; }
+
+function mmBanner(text){
+  var b = document.getElementById('duelBanner');
+  if(!b) return;
+  if(!text){ b.textContent = ''; b.classList.remove('show'); return; }
+  b.textContent = text; b.classList.add('show');
+}
+function mmDuelClear(){
+  mmDuelGame = null; mmRematchReady = false; mmRematchPending = null; mmTTStartedMid = null; mmMyTimeBase = 0;
+  if(mmPoll){ clearInterval(mmPoll); mmPoll = null; }
+  mmBanner('');
+  var wd = document.getElementById('winDuel'); if(wd) wd.textContent = 'Duel';
+}
+function mmDuelEndText(){
+  if(!mmDuelGame) return '';
+  var s = mmDuelGame.state || {};
+  var meA = mmIsA();
+  var myScore = meA ? (s.aScore||0) : (s.bScore||0);
+  var opScore = meA ? (s.bScore||0) : (s.aScore||0);
+  var myMoves = meA ? (s.aMoves||0) : (s.bMoves||0);
+  var opMoves = meA ? (s.bMoves||0) : (s.aMoves||0);
+  var opp = mmOppName();
+  if(s.mode === 'take-turns'){
+    var myPairs = meA ? (s.aPairs||0) : (s.bPairs||0);
+    var opPairs = meA ? (s.bPairs||0) : (s.aPairs||0);
+    return 'Duel vs ' + opp + ': ' + myPairs + ' pairs to ' + opPairs + '.';
+  }
+  return 'Duel vs ' + opp + ': you scored ' + myScore + ' in ' + myMoves + ' moves, ' + opp + ' scored ' + opScore + ' in ' + opMoves + ' moves.';
+}
+function mmShowDuelEnd(text){
+  openOverlay('winOverlay');
+  document.getElementById('winTitle').textContent = text;
+  document.getElementById('winSub').textContent = mmDuelEndText();
+  document.getElementById('winBest').textContent = '';
+  var wd = document.getElementById('winDuel');
+  if(wd){ wd.textContent = 'Rematch'; mmRematchReady = true; }
+  confettiGo();
+}
+
+/* --- auth + REST --- */
+function mmAuthLoad(){
+  try{
+    var raw = localStorage.getItem('holos-firebase-auth');
+    if(raw){ mmAuth = JSON.parse(raw); return; }
+  }catch(e){}
+  mmAuth = null;
+}
+function mmApiKey(){ return window.firebaseConfig && window.firebaseConfig.apiKey ? window.firebaseConfig.apiKey : ''; }
+function mmRtdb(){ return 'https://holos-arcade-default-rtdb.firebaseio.com'; }
+function mmApi(path, method, body){
+  if(!mmAuth || !mmAuth.idToken) return Promise.reject(new Error('no auth'));
+  var url = mmRtdb() + path + '.json?auth=' + encodeURIComponent(mmAuth.idToken);
+  return fetch(url, { method: method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+    .then(function(r){
+      if(r.status === 401 && mmAuth.refreshToken){
+        return fetch('https://securetoken.googleapis.com/v1/token?key=' + mmApiKey(), {
+          method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(mmAuth.refreshToken)
+        }).then(function(rr){ return rr.json(); }).then(function(j){
+          if(!j.id_token) throw new Error('refresh failed');
+          mmAuth.idToken = j.id_token; mmAuth.refreshToken = j.refresh_token || mmAuth.refreshToken;
+          try{ localStorage.setItem('holos-firebase-auth', JSON.stringify(mmAuth)); }catch(e){}
+          return fetch(mmRtdb() + path + '.json?auth=' + encodeURIComponent(mmAuth.idToken),
+            { method: method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+        });
+      }
+      return r;
+    })
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      /* RTDB answers a denied write (rules not published yet) with {error: ...} — treat it as a failure so the caller shows the "one more Arcade update" toast instead of claiming success. */
+      if(j && j.error) throw new Error(typeof j.error === 'string' ? j.error : 'RTDB error');
+      return j;
+    });
+}
+function mmSendNotice(uid, notice){
+  /* Notices ride the hub's notification channel (/users/<uid>/notifications,
+     {type, title, body, link, fromName, fromUid}) — the same shape the hub's
+     sendNotice and the Christmas Trivia Duel use. That is what the Inbox
+     list renders and what the Duel pop-up watches for (type turn-invite
+     + a game: link). Posting anywhere else would never surface. */
+  var isInvite = notice.kind === 'turn-invite';
+  var body = {
+    type: isInvite ? 'turn-invite' : 'turn',
+    title: isInvite ? 'Arcade Match challenge!' : (notice.kind === 'turn-result' ? 'Arcade Match Duel finished' : 'Your turn in Arcade Match'),
+    body: String(notice.text || '').slice(0, 600),
+    link: 'game:arcade-match?match=' + notice.matchId,
+    fromName: notice.fromName, fromUid: notice.fromUid,
+    createdAt: Date.now(), read: false
+  };
+  return mmApi('/users/' + uid + '/notifications', 'POST', body);
+}
+function mmLoadFriends(){
+  mmAuthLoad();
+  if(!mmAuth || !mmAuth.uid) return Promise.resolve([]);
+  return mmApi('/friends/' + mmAuth.uid, 'GET').then(function(list){
+    var out = [];
+    if(list){
+      Object.keys(list).forEach(function(k){
+        var f = list[k];
+        if(f && f.status === 'accepted' && f.friendName){ out.push({ uid: k, name: f.friendName }); }
+      });
+    }
+    mmFriendList = out;
+    return out;
+  }).catch(function(){ mmFriendList = []; return []; });
+}
+
+/* --- mode definitions --- */
+var MM_MODES = [
+  { id: 'beat-score', title: 'Beat my score', tag: 'Turn based', desc: 'Your friend plays the same board you just played. Higher score wins.', live: true },
+  { id: 'same-board', title: 'Same board, both play', tag: 'Turn based', desc: 'A fresh board neither of you has seen. You play first, then your friend plays the same board.', live: true },
+  { id: 'take-turns', title: 'Take turns', tag: 'Turn based', desc: 'One shared board. Match a pair and go again. Miss and the turn passes. Most pairs wins. No hints, no peeking.', live: true },
+  { id: 'race', title: 'Race', tag: 'Coming soon', desc: 'Coming soon', live: false }
+];
+function mmModeById(id){ for(var i=0;i<MM_MODES.length;i++){ if(MM_MODES[i].id === id) return MM_MODES[i]; } return MM_MODES[0]; }
+function mmModeNotice(mode, meName, oppName, extra){
+  if(mode === 'beat-score') return meName + ' challenged you to Arcade Match. Beat ' + extra.score + ' on ' + (DIFFS[extra.diff] ? DIFFS[extra.diff].label : extra.diff) + ' to win.';
+  if(mode === 'same-board') return meName + ' challenged you to Arcade Match. Play the same board and beat their score.';
+  if(mode === 'take-turns') return meName + ' challenged you to Arcade Match. Take turns on one shared board, most pairs wins.';
+  return meName + ' challenged you to Arcade Match.';
+}
+function mmResultNotice(mode, winnerName, loserName, extra){
+  if(mode === 'take-turns') return 'Arcade Match Duel finished: ' + winnerName + ' won ' + extra.w + ' pairs to ' + extra.l + ' against ' + loserName + '.';
+  return 'Arcade Match Duel finished: ' + winnerName + ' beat ' + loserName + ' ' + extra.w + ' to ' + extra.l + '.';
+}
+
+/* --- picker --- */
+function mmEnterDuel(){
+  mmAuthLoad();
+  var status = document.getElementById('duelStatus');
+  var friendsEl = document.getElementById('duelFriends');
+  var modesEl = document.getElementById('duelModes');
+  var confirmEl = document.getElementById('duelConfirm');
+  var sendBtn = document.getElementById('duelSend');
+  mmPick = { friend: null, mode: 'beat-score' };
+  friendsEl.innerHTML = ''; modesEl.innerHTML = ''; confirmEl.textContent = '';
+  sendBtn.disabled = true;
+  if(!mmAuth || !mmAuth.uid){ status.textContent = 'Sign in to duel a friend.'; openOverlay('duelOverlay'); return; }
+  if(practice){ status.textContent = 'Duels need a scored game, play a normal round first.'; openOverlay('duelOverlay'); return; }
+  status.textContent = 'Loading friends...';
+  openOverlay('duelOverlay');
+  mmLoadFriends().then(function(list){
+    if(!list.length){
+      status.textContent = 'No friends yet, add friends first, then challenge one from here.';
+      friendsEl.innerHTML = ''; modesEl.innerHTML = ''; confirmEl.textContent = '';
+      return;
+    }
+    status.textContent = 'Pick a friend, then pick how to play.';
+    friendsEl.innerHTML = list.map(function(f){
+      return '<button type="button" class="duel-friend" data-uid="' + f.uid + '" data-name="' + f.name + '">' + f.name + '</button>';
+    }).join('');
+    modesEl.innerHTML = MM_MODES.map(function(m){
+      var cls = 'duel-mode' + (m.live ? '' : ' duel-mode-soon') + (m.id === mmPick.mode ? ' selected' : '');
+      return '<button type="button" class="' + cls + '" data-mode="' + m.id + '" ' + (m.live ? '' : 'disabled aria-disabled="true"') + '>'
+        + '<span class="duel-mode-title">' + m.title + '</span>'
+        + '<span class="duel-mode-tag">' + m.tag + '</span>'
+        + '<span class="duel-mode-desc">' + m.desc + '</span></button>';
+    }).join('');
+    mmPaintConfirm();
+  });
+}
+function mmPaintConfirm(){
+  var sendBtn = document.getElementById('duelSend');
+  var confirmEl = document.getElementById('duelConfirm');
+  if(mmPick.friend && mmPick.mode){
+    confirmEl.textContent = 'Send ' + mmModeById(mmPick.mode).title + ' challenge to ' + mmPick.friend.name + '?';
+    sendBtn.disabled = false;
+  } else {
+    confirmEl.textContent = '';
+    sendBtn.disabled = true;
+  }
+}
+document.getElementById('duelFriends').addEventListener('click', function(ev){
+  var b = ev.target.closest ? ev.target.closest('.duel-friend') : null;
+  if(!b) return;
+  mmPick.friend = { uid: b.getAttribute('data-uid'), name: b.getAttribute('data-name') };
+  var btns = document.querySelectorAll('.duel-friend');
+  for(var i=0;i<btns.length;i++){ btns[i].classList.toggle('selected', btns[i] === b); }
+  mmPaintConfirm();
+});
+document.getElementById('duelModes').addEventListener('click', function(ev){
+  var b = ev.target.closest ? ev.target.closest('.duel-mode') : null;
+  if(!b || b.disabled) return;
+  mmPick.mode = b.getAttribute('data-mode');
+  var btns = document.querySelectorAll('.duel-mode');
+  for(var i=0;i<btns.length;i++){ btns[i].classList.toggle('selected', btns[i] === b); }
+  mmPaintConfirm();
+});
+document.getElementById('duelSend').addEventListener('click', function(){
+  if(!mmPick.friend || !mmPick.mode) return;
+  var mode = mmPick.mode;
+  if(mode === 'beat-score' && !mmLastWin){ setMessage('Play a scored round first, then challenge your friend to beat it.'); closeOverlay('duelOverlay'); return; }
+  closeOverlay('duelOverlay');
+  mmCreateChallenge(mmPick.friend, mode);
+});
+document.getElementById('duelCancel').addEventListener('click', function(){ closeOverlay('duelOverlay'); });
+
+/* --- challenge creation --- */
+/* Code Name for the row: the hub hands it over as firebaseAuthUser when the
+   game runs inside the hub; standalone, read the account's own record (the
+   Christmas Trivia Duel does the same). Cached per page load. */
+var mmNameCache = null;
+function mmMyCodeName(){
+  if(mmNameCache) return Promise.resolve(mmNameCache);
+  if(window.firebaseAuthUser && window.firebaseAuthUser.displayName){ mmNameCache = window.firebaseAuthUser.displayName; return Promise.resolve(mmNameCache); }
+  if(!mmAuth || !mmAuth.uid) return Promise.resolve('A friend');
+  return mmApi('/users/' + mmAuth.uid, 'GET').then(function(u){
+    var n = (u && (u.username || u.name)) ? String(u.username || u.name) : 'A friend';
+    mmNameCache = n;
+    return n;
+  }).catch(function(){ return 'A friend'; });
+}
+function mmCreateChallenge(friend, mode){
+  mmAuthLoad();
+  if(!mmAuth || !mmAuth.uid) return Promise.resolve();
+  return mmMyCodeName().then(function(meName){ return mmCreateChallengeNamed(friend, mode, meName); });
+}
+function mmCreateChallengeNamed(friend, mode, meName){
+  var now = Date.now();
+  var mid = 'am-' + now.toString(36) + Math.random().toString(36).slice(2, 8);
+  var state = { mode: mode, difficulty: difficulty };
+  var deckIds = null;
+  if(mode === 'beat-score' && mmLastWin){
+    state.difficulty = mmLastWin.difficulty;
+    state.deck = mmLastWin.deck.slice();
+    state.aScore = mmLastWin.score; state.aMoves = mmLastWin.moves; state.aTime = mmLastWin.time;
+    deckIds = mmLastWin.deck.slice();
+  } else if(mode === 'same-board'){
+    var ids = ICONS.map(function(m){ return m.id; });
+    var picked = ids.slice(0, DIFFS[state.difficulty].pairs); /* ARCADE-MATCH-2026-12-01: first N in Holo's picked order */
+    deckIds = mmShuffleArr(picked.concat(picked));
+    state.deck = deckIds.slice();
+    state.aScore = 0; state.aMoves = 0; state.aTime = 0;
+  } else if(mode === 'take-turns'){
+    var tIds = ICONS.map(function(m){ return m.id; });
+    var tPicked = tIds.slice(0, DIFFS[state.difficulty].pairs); /* ARCADE-MATCH-2026-12-01: first N in Holo's picked order */
+    deckIds = mmShuffleArr(tPicked.concat(tPicked));
+    state.deck = deckIds.slice();
+    state.pairs = []; state.aPairs = 0; state.bPairs = 0; state.aMiss = 0; state.bMiss = 0; state.aTime = 0; state.bTime = 0;
+  }
+  /* YOUR-TURN-D7-2026-11-29 (Holo 2026-11-29 19:20 "Accepter first everywhere"): the first player is the challenged friend in every mode — beat-score (they play to beat the score), same-board and take-turns (they play the board / flip first). The file never creates rematches (its rematch is beat-score, auto-sent after a solo win), so no firstUid is needed here; the hub's rematch flow carries firstUid for hub-created rows. */
+  var row = {
+    game: 'arcade-match', aUid: mmAuth.uid, bUid: friend.uid,
+    aName: meName, bName: friend.name,
+    xUid: friend.uid, oUid: mmAuth.uid,
+    board: deckIds || [], turn: friend.uid, status: 'waiting', winner: null, moves: 0,
+    state: state, createdAt: now, updatedAt: now
+  };
+  var notice = {
+    kind: 'turn-invite', game: 'arcade-match', matchId: mid,
+    text: mmModeNotice(mode, meName, friend.name, { score: state.aScore || 0, diff: state.difficulty }),
+    fromName: meName, fromUid: mmAuth.uid, ts: now, read: false
+  };
+  mmApi('/turnMatches/' + mid, 'PUT', row).then(function(){
+    return Promise.all([
+      mmApi('/users/' + mmAuth.uid + '/turnMatches/' + mid, 'PUT', true),
+      mmApi('/users/' + friend.uid + '/turnMatches/' + mid, 'PUT', true),
+      mmSendNotice(friend.uid, notice)
+    ]);
+  }).then(function(){
+    setMessage('Challenge sent to ' + friend.name + '!');
+  }).catch(function(){
+    setMessage('Challenge needs one more Arcade update. Try again after the next update.');
+  });
+}
+
+/* --- accept / decline / open --- */
+function mmAcceptMatch(mid){
+  mmAuthLoad();
+  if(!mmAuth || !mmAuth.uid) return;
+  mmApi('/turnMatches/' + mid, 'GET').then(function(m){
+    if(!m || m.status !== 'waiting') return;
+    var now = Date.now();
+    /* D7 (Gomoku/panel pattern): accept establishes the turn from the stored first player (xUid) — the accepter on a fresh challenge, the alternation pick on a rematch. */
+    var patch = { status: 'playing', turn: m.xUid, updatedAt: now };
+    if(m.state && m.state.mode === 'beat-score'){
+      /* Beat my score: the challenger already played, so the turn belongs to me (the accepter). */
+      patch.turn = mmAuth.uid;
+    }
+    return mmApi('/turnMatches/' + mid, 'PATCH', patch).then(function(){
+      /* Hand the FRESH row on (status playing, turn set) — the stale copy still says waiting. */
+      m.status = 'playing'; m.turn = patch.turn; m.updatedAt = now;
+      mmOpenMatch(mid, m);
+    });
+  }).catch(function(){});
+}
+function mmDeclineMatch(mid){
+  mmAuthLoad();
+  if(!mmAuth || !mmAuth.uid) return;
+  mmApi('/turnMatches/' + mid, 'PATCH', { status: 'declined', updatedAt: Date.now() }).then(function(){
+    setMessage('Challenge declined.');
+  }).catch(function(){});
+}
+function mmOpenMatch(mid, row){
+  mmAuthLoad();
+  if(!mmAuth || !mmAuth.uid) return;
+  var load = row ? Promise.resolve(row) : mmApi('/turnMatches/' + mid, 'GET');
+  load.then(function(m){
+    if(!m) return;
+    m.mid = mid;
+    mmDuelGame = m;
+    mmStartPolling(mid);
+    mmApplyMatch();
+  }).catch(function(){});
+}
+function mmApplyMatch(){
+  var m = mmDuelGame;
+  if(!m) return;
+  var s = m.state || {};
+  var opp = mmOppName();
+  /* Expiry is lazy: a match older than 7 days is expired the moment it renders. */
+  if((m.status === 'waiting' || m.status === 'playing') && m.createdAt && Date.now() - m.createdAt > 7*24*60*60*1000){
+    m.status = 'expired';
+    mmApi('/turnMatches/' + m.mid, 'PATCH', { status: 'expired', updatedAt: Date.now() }).catch(function(){});
+    mmBanner('This Duel expired after 7 days.');
+    return;
+  }
+  if(m.status === 'won' || m.status === 'draw'){
+    var w = m.winner ? (m.winner === mmAuth.uid ? 'You win the Duel!' : opp + ' wins the Duel!') : 'Duel drawn!';
+    mmShowDuelEnd(w);
+    return;
+  }
+  if(m.status === 'waiting'){
+    if(m.aUid === mmAuth.uid){ mmBanner('Challenge sent to ' + opp + '. Waiting for them to accept.'); }
+    else { mmBanner(opp + ' challenged you to Arcade Match. Accept it from your Inbox to play.'); }
+    return;
+  }
+  /* playing */
+  if(s.mode === 'beat-score'){
+    if(m.aUid === mmAuth.uid){
+      mmBanner('Duel vs ' + opp + ': they need to beat ' + (s.aScore||0) + ' on ' + (DIFFS[s.difficulty] ? DIFFS[s.difficulty].label : s.difficulty) + '. Waiting on ' + opp + '.');
+      return;
+    }
+    mmStartDuelGame(m, s.deck, 'Duel vs ' + opp + ': beat ' + (s.aScore||0) + ' to win!');
+  } else if(s.mode === 'same-board'){
+    /* D7: the entry run belongs to the FIRST player (xUid), not to aUid — the accepter plays the fresh board first on a fresh challenge. The first-played signal is per-identity (aPlayed for aUid, bPlayed for bUid), so old matches (always xUid=aUid) behave exactly as before. */
+    var firstPlayed = (m.xUid === m.aUid) ? !!s.aPlayed : !!s.bPlayed;
+    if(m.turn === mmAuth.uid && m.xUid === mmAuth.uid && !firstPlayed){
+      /* My entry run: I play the fresh board first. */
+      mmStartDuelGame(m, s.deck, 'Duel vs ' + opp + ': play this board first, then ' + opp + ' plays it too.');
+    } else if(m.turn === mmAuth.uid && m.oUid === mmAuth.uid && firstPlayed){
+      mmStartDuelGame(m, s.deck, 'Duel vs ' + opp + ': play the same board. Higher score wins!');
+    } else {
+      mmBanner('Duel vs ' + opp + ': waiting on ' + opp + ' to play their round.');
+    }
+  } else if(s.mode === 'take-turns'){
+    mmStartTakeTurns(m);
+  }
+}
+function mmStartDuelGame(m, deckIds, bannerText){
+  try{ mmDuelClearKeep(); }catch(e){}
+  var diff = (m.state && m.state.difficulty) || difficulty;
+  difficulty = diff;
+  showGameWithDeck(diff, deckIds);
+  mmBanner(bannerText);
+}
+function mmDuelClearKeep(){
+  /* Same as mmDuelClear but keeps mmDuelGame and the poll (used when starting a Duel round). */
+  var wd = document.getElementById('winDuel'); if(wd) wd.textContent = 'Duel';
+  mmRematchReady = false;
+}
+function mmShowGameView(){
+  document.getElementById('menuView').hidden = true;
+  document.getElementById('gameView').hidden = false;
+  document.body.classList.add('playing'); document.documentElement.classList.add('playing');
+  /* This game shows overlays with the .open class (rules, feedback, win, duel) — close any that are up. */
+  ['rulesOverlay', 'feedbackOverlay', 'winOverlay', 'duelOverlay', 'pauseOverlay'].forEach(function(id){
+    var el = document.getElementById(id);
+    if(el) el.classList.remove('open');
+  });
+}
+function showGameWithDeck(diff, deckIds){
+  mmDuelStarting = true;
+  difficulty = diff;
+  document.querySelectorAll('.diff-btn').forEach(function(x){ x.classList.toggle('active', x.dataset.diff === diff); });
+  mmShowGameView();
+  newGame(deckIds);
+  mmDuelStarting = false;
+}
+function mmStartSoloRound(){
+  /* A plain scored round (used for a Beat my score rematch): no stored deck, no Duel state. */
+  mmShowGameView();
+  newGame();
+}
+function mmStartTakeTurns(m){
+  var s = m.state;
+  var diff = s.difficulty || difficulty;
+  difficulty = diff;
+  if(mmTTStartedMid !== m.mid){
+    mmTTStartedMid = m.mid;
+    mmMyTimeBase = mmIsA() ? (s.aTime||0) : (s.bTime||0);
+    showGameWithDeck(diff, s.deck);
+  }
+  /* Restore found pairs on EVERY turn change, not just the first open —
+     otherwise the other player's pairs stay flippable and can be
+     "found" a second time. Dealing the board happens once (above). */
+  mmApplyTakeTurnsBoard(s);
+  /* The clock only runs on my turn, so waiting time never counts toward my Duel time. */
+  if(m.turn === mmAuth.uid){ if(started) startTimer(); }
+  else { clearInterval(timer); timer = null; }
+  mmBanner(m.turn === mmAuth.uid ? 'Your turn. Match a pair and go again!' : 'Waiting on ' + mmOppName() + '. It is their turn.');
+  setMessage(m.turn === mmAuth.uid ? 'Your turn' : 'Waiting on ' + mmOppName());
+}
+function mmApplyTakeTurnsBoard(s){
+  /* Pairs already found (by either player) show as matched, so the board
+     never offers a pair that is already gone. */
+  var pairs = s.pairs || [];
+  if(!pairs.length) return;
+  var cards = boardEl.querySelectorAll('.card');
+  var meA = mmIsA();
+  pairs.forEach(function(p){
+    [p.i1, p.i2].forEach(function(ix){
+      var c = cards[+ix];
+      if(c){ c.classList.add('matched'); c.classList.add('flipped'); c.setAttribute('aria-label', iconById(p.monster).name + ' matched'); }
+    });
+  });
+  matched = pairs.length;
+  score = (meA ? (s.aPairs||0) : (s.bPairs||0)) * 100;
+  updateStats();
+}
+
+/* --- win handling: submit a Duel score, or auto-send a rematch challenge --- */
+function mmDuelOnWin(){
+  if(mmRematchPending){
+    var p = mmRematchPending; mmRematchPending = null;
+    if(mmLastWin) mmCreateChallenge(p, p.mode);
+    return;
+  }
+  if(!mmDuelGame) return;
+  var m = mmDuelGame;
+  var s = m.state || {};
+  if(m.status !== 'playing') return;
+  var meA = mmIsA();
+  var now = Date.now();
+  if(s.mode === 'beat-score'){
+    /* Only the accepter (bUid) can post a score; the challenger already posted theirs. */
+    if(meA) return;
+    var patch = { updatedAt: now };
+    patch['state/bScore'] = score; patch['state/bMoves'] = moves; patch['state/bTime'] = seconds;
+    var aScore = s.aScore || 0, bScore = score;
+    var winner = null;
+    if(bScore > aScore) winner = mmAuth.uid;
+    else if(aScore > bScore) winner = m.aUid;
+    else {
+      var aMoves = s.aMoves || 0, bMoves = moves;
+      if(bMoves < aMoves) winner = mmAuth.uid;
+      else if(aMoves < bMoves) winner = m.aUid;
+      else {
+        var aTime = s.aTime || 0, bTime = seconds;
+        if(bTime < aTime) winner = mmAuth.uid;
+        else if(aTime < bTime) winner = m.aUid;
+      }
+    }
+    if(winner){
+      patch.status = 'won'; patch.winner = winner;
+    } else {
+      patch.status = 'draw'; patch.winner = null;
+    }
+    mmApi('/turnMatches/' + m.mid, 'PATCH', patch).then(function(){
+      var wName = winner === mmAuth.uid ? mmMyName() : (winner === m.aUid ? m.aName : null);
+      var notice = {
+        kind: 'turn-result', game: 'arcade-match', matchId: m.mid,
+        text: winner ? mmResultNotice('beat-score', wName, winner === mmAuth.uid ? m.aName : mmMyName(), { w: Math.max(aScore, bScore), l: Math.min(aScore, bScore) })
+                     : 'Arcade Match Duel vs ' + mmOppName() + ' ended in a draw.',
+        fromName: mmMyName(), fromUid: mmAuth.uid, ts: now, read: false
+      };
+      mmSendNotice(m.aUid === mmAuth.uid ? m.bUid : m.aUid, notice);
+      var w = winner === mmAuth.uid ? 'You win the Duel!' : (winner ? mmOppName() + ' wins the Duel!' : 'Duel drawn!');
+      mmDuelGame.status = patch.status; mmDuelGame.winner = winner || null;
+      mmDuelGame.state.bScore = score; mmDuelGame.state.bMoves = moves; mmDuelGame.state.bTime = seconds;
+      mmShowDuelEnd(w);
+    }).catch(function(){ setMessage('Duel score needs one more Arcade update. Try again after the next update.'); });
+  } else if(s.mode === 'same-board'){
+    /* D7: the entry run belongs to the FIRST player (xUid) and the reply run to the SECOND (oUid) — not to aUid/bUid. Scores stay in the a/b slots (aUid's slot vs bUid's slot), so the winner comparison is order-independent. */
+    var firstPlayed = (m.xUid === m.aUid) ? !!s.aPlayed : !!s.bPlayed;
+    var oppUid = (mmAuth.uid === m.aUid) ? m.bUid : m.aUid;
+    if(mmAuth.uid === m.xUid && !firstPlayed){
+      /* My entry run: store it in MY slot, hand the turn to the second player, wait.
+         No win overlay for this round — the Duel is not over, the banner says so. */
+      mmSuppressWinOverlay = true;
+      var pE = { updatedAt: now, turn: m.oUid };
+      if(meA){ pE['state/aScore'] = score; pE['state/aMoves'] = moves; pE['state/aTime'] = seconds; pE['state/aPlayed'] = true; }
+      else { pE['state/bScore'] = score; pE['state/bMoves'] = moves; pE['state/bTime'] = seconds; pE['state/bPlayed'] = true; }
+      mmApi('/turnMatches/' + m.mid, 'PATCH', pE).then(function(){
+        if(meA){ mmDuelGame.state.aScore = score; mmDuelGame.state.aMoves = moves; mmDuelGame.state.aTime = seconds; mmDuelGame.state.aPlayed = true; }
+        else { mmDuelGame.state.bScore = score; mmDuelGame.state.bMoves = moves; mmDuelGame.state.bTime = seconds; mmDuelGame.state.bPlayed = true; }
+        mmDuelGame.turn = m.oUid;
+        mmSendNotice(m.oUid, { kind: 'turn-move', game: 'arcade-match', matchId: m.mid,
+          text: mmMyName() + ' played their Arcade Match round. Your turn. Play the same board and beat their score.',
+          fromName: mmMyName(), fromUid: mmAuth.uid, ts: now, read: false });
+        mmBanner('Duel vs ' + mmOppName() + ': you scored ' + score + '. Waiting on ' + mmOppName() + ' to play the same board.');
+        setMessage('Round played. Waiting on ' + mmOppName() + '.');
+      }).catch(function(){ setMessage('Duel score needs one more Arcade update. Try again after the next update.'); });
+    } else if(mmAuth.uid === m.oUid && firstPlayed){
+      /* My reply run: higher score wins (fewer moves, then faster time). */
+      var myS = score, opS = meA ? (s.bScore || 0) : (s.aScore || 0);
+      var win2 = null;
+      if(myS > opS) win2 = mmAuth.uid;
+      else if(opS > myS) win2 = oppUid;
+      else {
+        var myM = moves, opM = meA ? (s.bMoves || 0) : (s.aMoves || 0);
+        if(myM < opM) win2 = mmAuth.uid;
+        else if(opM < myM) win2 = oppUid;
+        else {
+          var myT = seconds, opT = meA ? (s.bTime || 0) : (s.aTime || 0);
+          if(myT < opT) win2 = mmAuth.uid;
+          else if(opT < myT) win2 = oppUid;
+        }
+      }
+      var pR = { updatedAt: now };
+      if(meA){ pR['state/aScore'] = score; pR['state/aMoves'] = moves; pR['state/aTime'] = seconds; }
+      else { pR['state/bScore'] = score; pR['state/bMoves'] = moves; pR['state/bTime'] = seconds; }
+      if(win2){ pR.status = 'won'; pR.winner = win2; } else { pR.status = 'draw'; pR.winner = null; }
+      mmApi('/turnMatches/' + m.mid, 'PATCH', pR).then(function(){
+        var wName2 = win2 === mmAuth.uid ? mmMyName() : (win2 === m.aUid ? m.aName : m.bName);
+        mmSendNotice(oppUid, { kind: 'turn-result', game: 'arcade-match', matchId: m.mid,
+          text: win2 ? mmResultNotice('same-board', wName2, win2 === mmAuth.uid ? mmOppName() : mmMyName(), { w: Math.max(myS, opS), l: Math.min(myS, opS) })
+                     : 'Arcade Match Duel vs ' + mmOppName() + ' ended in a draw.',
+          fromName: mmMyName(), fromUid: mmAuth.uid, ts: now, read: false });
+        mmDuelGame.status = pR.status; mmDuelGame.winner = win2 || null;
+        if(meA){ mmDuelGame.state.aScore = score; mmDuelGame.state.aMoves = moves; mmDuelGame.state.aTime = seconds; }
+        else { mmDuelGame.state.bScore = score; mmDuelGame.state.bMoves = moves; mmDuelGame.state.bTime = seconds; }
+        var w2 = win2 === mmAuth.uid ? 'You win the Duel!' : (win2 ? mmOppName() + ' wins the Duel!' : 'Duel drawn!');
+        mmShowDuelEnd(w2);
+      }).catch(function(){ setMessage('Duel score needs one more Arcade update. Try again after the next update.'); });
+    }
+    /* Out-of-turn submit (stale client): neither branch runs — the win is not recorded. The UI only starts a round for the player whose turn it is (mmApplyMatch). */
+  }
+  /* take-turns never reaches here — win() intercepts it first. */
+}
+
+/* --- take-turns: pair resolved / missed / board cleared --- */
+function mmDuelPairResolved(first, second){
+  if(!mmTakeTurnsActive()) return;
+  var m = mmDuelGame, s = m.state;
+  var meA = mmIsA();
+  var pair = { monster: first.m.id, i1: first.btn.dataset.idx, i2: second.dataset.idx, uid: mmAuth.uid };
+  s.pairs = s.pairs || [];
+  s.pairs.push(pair);
+  if(meA) s.aPairs = (s.aPairs||0) + 1; else s.bPairs = (s.bPairs||0) + 1;
+  var total = DIFFS[s.difficulty || difficulty].pairs;
+  var done = (s.aPairs||0) + (s.bPairs||0);
+  if(done >= total){
+    /* Board cleared — winner is most pairs, tiebreak fewer misses then faster time. */
+    var aP = s.aPairs||0, bP = s.bPairs||0;
+    var win3 = null;
+    if(aP > bP) win3 = m.aUid;
+    else if(bP > aP) win3 = m.bUid;
+    else {
+      var aMi = s.aMiss||0, bMi = s.bMiss||0;
+      if(aMi < bMi) win3 = m.aUid;
+      else if(bMi < aMi) win3 = m.bUid;
+      else {
+        var aTi = s.aTime||0, bTi = s.bTime||0;
+        if(aTi < bTi) win3 = m.aUid;
+        else if(bTi < aTi) win3 = m.bUid;
+      }
+    }
+    var patch = { updatedAt: Date.now(), turn: m.turn };
+    patch['state/pairs'] = s.pairs;
+    patch[meA ? 'state/aPairs' : 'state/bPairs'] = meA ? s.aPairs : s.bPairs;
+    if(meA) patch['state/aTime'] = mmMyTimeBase + seconds; else patch['state/bTime'] = mmMyTimeBase + seconds;
+    if(win3){ patch.status = 'won'; patch.winner = win3; } else { patch.status = 'draw'; patch.winner = null; }
+    mmApi('/turnMatches/' + m.mid, 'PATCH', patch).then(function(){
+      var wName3 = win3 === mmAuth.uid ? mmMyName() : (win3 === m.aUid ? m.aName : m.bName);
+      var oppUid = win3 === mmAuth.uid ? (m.aUid === mmAuth.uid ? m.bUid : m.aUid) : null;
+      if(win3){
+        mmSendNotice(m.aUid === mmAuth.uid ? m.bUid : m.aUid, { kind: 'turn-result', game: 'arcade-match', matchId: m.mid,
+          text: mmResultNotice('take-turns', wName3, win3 === mmAuth.uid ? mmOppName() : mmMyName(), { w: Math.max(aP, bP), l: Math.min(aP, bP) }),
+          fromName: mmMyName(), fromUid: mmAuth.uid, ts: Date.now(), read: false });
+      }
+      mmDuelGame.status = patch.status; mmDuelGame.winner = win3 || null;
+      var w3 = win3 === mmAuth.uid ? 'You win the Duel!' : (win3 ? mmOppName() + ' wins the Duel!' : 'Duel drawn!');
+      mmShowDuelEnd(w3);
+    }).catch(function(){ setMessage('Duel score needs one more Arcade update. Try again after the next update.'); });
+    return;
+  }
+  /* Match and go again — same player keeps the turn. */
+  var p2 = { updatedAt: Date.now() };
+  p2['state/pairs'] = s.pairs;
+  p2[meA ? 'state/aPairs' : 'state/bPairs'] = meA ? s.aPairs : s.bPairs;
+  mmApi('/turnMatches/' + m.mid, 'PATCH', p2).catch(function(){});
+  setMessage('Matched! Go again.');
+}
+function mmDuelPairMissed(first, second){
+  if(!mmTakeTurnsActive()) return;
+  var m = mmDuelGame, s = m.state;
+  var meA = mmIsA();
+  if(meA) s.aMiss = (s.aMiss||0) + 1; else s.bMiss = (s.bMiss||0) + 1;
+  var nextUid = meA ? m.bUid : m.aUid;
+  /* Pass the turn locally right away — otherwise I could flip again before the write lands. */
+  m.turn = nextUid;
+  var patch = { updatedAt: Date.now(), turn: nextUid };
+  patch[meA ? 'state/aMiss' : 'state/bMiss'] = meA ? s.aMiss : s.bMiss;
+  if(meA) patch['state/aTime'] = mmMyTimeBase + seconds; else patch['state/bTime'] = mmMyTimeBase + seconds;
+  mmApi('/turnMatches/' + m.mid, 'PATCH', patch).then(function(){
+    mmDuelGame.turn = nextUid;
+    mmSendNotice(nextUid, { kind: 'turn-move', game: 'arcade-match', matchId: m.mid,
+      text: mmMyName() + ' missed in your Arcade Match Duel. Your turn!',
+      fromName: mmMyName(), fromUid: mmAuth.uid, ts: Date.now(), read: false });
+    mmBanner('Waiting on ' + mmOppName() + '. It is their turn.');
+    setMessage('No match. Turn passes to ' + mmOppName() + '.');
+  }).catch(function(){});
+}
+function mmDuelTakeTurnsCleared(){
+  /* Board cleared but the pair write may still be in flight — the winner is
+     decided in mmDuelPairResolved once the last pair is recorded. If the
+     write already landed, mmDuelPairResolved handled the result; this is
+     only a fallback for a missed write. */
+  if(mmDuelGame && (mmDuelGame.status === 'won' || mmDuelGame.status === 'draw')) return;
+  setMessage('Board cleared. Waiting for the Duel result.');
+  mmBanner('Board cleared. Waiting for the Duel result.');
+}
+
+/* --- rematch --- */
+function mmRematch(){
+  if(!mmDuelGame) return;
+  var m = mmDuelGame;
+  var oppUid = m.aUid === mmAuth.uid ? m.bUid : m.aUid;
+  var oppName = mmOppName();
+  var mode = (m.state && m.state.mode) || 'same-board';
+  var diff = (m.state && m.state.difficulty) || difficulty;
+  mmDuelClear();
+  if(mode === 'beat-score'){
+    /* Rematch starts with a fresh solo round; the challenge auto-sends on the win.
+       The pending challenge is set AFTER the round starts — showMenu/newGame
+       clear Duel state, and would wipe it if it were set first. */
+    setMessage('Play a round. Your Beat my score challenge to ' + oppName + ' sends when you win.');
+    mmStartSoloRound();
+    mmRematchPending = { uid: oppUid, name: oppName, mode: 'beat-score' };
+    return;
+  }
+  difficulty = diff;
+  mmCreateChallenge({ uid: oppUid, name: oppName }, mode);
+}
+
+/* --- polling + hub handoff --- */
+function mmPollTick(mid){
+  if(!mmDuelGame || mmDuelGame.mid !== mid) { if(mmPoll){ clearInterval(mmPoll); mmPoll = null; } return Promise.resolve(); }
+  return mmApi('/turnMatches/' + mid, 'GET').then(function(m){
+    if(!m) return;
+    m.mid = mid;
+    var wasTurn = mmDuelGame.turn, wasStatus = mmDuelGame.status;
+    mmDuelGame = m;
+    if(m.status !== wasStatus || m.turn !== wasTurn) mmApplyMatch();
+  }).catch(function(){});
+}
+function mmStartPolling(mid){
+  if(mmPoll) clearInterval(mmPoll);
+  mmPoll = setInterval(function(){ mmPollTick(mid); }, 4000);
+}
+function mmBootCheck(){
+  mmAuthLoad();
+  if(!mmAuth || !mmAuth.uid) return;
+  var q = new URLSearchParams(location.search);
+  var mid = q.get('match');
+  var chal = q.get('challenge');
+  var rem = q.get('rematch');
+  if(mid){ mmOpenMatch(mid); return; }
+  if(chal){ mmAcceptMatch(chal); return; }
+  if(rem){
+    mmApi('/turnMatches/' + rem, 'GET').then(function(m){
+      if(!m) return;
+      var oppUid = m.aUid === mmAuth.uid ? m.bUid : m.aUid;
+      var oppName = m.aUid === mmAuth.uid ? m.bName : m.aName;
+      var mode = (m.state && m.state.mode) || 'same-board';
+      if(mode !== 'beat-score'){ mmCreateChallenge({ uid: oppUid, name: oppName }, mode); return; }
+      setMessage('Play a round. Your Beat my score challenge to ' + oppName + ' sends when you win.');
+      mmStartSoloRound();
+      mmRematchPending = { uid: oppUid, name: oppName, mode: 'beat-score' };
+    }).catch(function(){});
+    return;
+  }
+  if(q.get('solo') === '1') return; /* MONSTER-MATCH-SOLO-FOLLOWON-2026-11-28: hub solo start (solo=1) — skip the waiting-challenge auto-open scan; explicit ?match=/?challenge=/?rematch= above are untouched. */
+  /* Auto-open only when a match waits on me — never while a game is open. */
+  mmApi('/users/' + mmAuth.uid + '/turnMatches', 'GET').then(function(idx){
+    if(!idx) return;
+    var ids = Object.keys(idx);
+    var check = function(i){
+      if(i >= ids.length) return;
+      mmApi('/turnMatches/' + ids[i], 'GET').then(function(m){
+        if(m && m.game === 'arcade-match' && m.status === 'waiting' && m.bUid === mmAuth.uid){
+          mmOpenMatch(ids[i], m);
+          return;
+        }
+        check(i + 1);
+      }).catch(function(){ check(i + 1); });
+    };
+    check(0);
+  }).catch(function(){});
+}
+window.addEventListener('message', function(ev){
+  if(!ev.data || typeof ev.data !== 'object') return;
+  if(ev.data.type === 'holo-mm-match' && ev.data.mid){ mmOpenMatch(ev.data.mid); }
+  if(ev.data.type === 'holo-mm-rematch' && ev.data.mid){
+    mmApi('/turnMatches/' + ev.data.mid, 'GET').then(function(m){
+      if(!m) return;
+      var oppUid = m.aUid === mmAuth.uid ? m.bUid : m.aUid;
+      var oppName = m.aUid === mmAuth.uid ? m.bName : m.aName;
+      var mode = (m.state && m.state.mode) || 'same-board';
+      if(mode === 'beat-score'){
+        setMessage('Play a round. Your Beat my score challenge to ' + oppName + ' sends when you win.');
+        mmStartSoloRound();
+        mmRematchPending = { uid: oppUid, name: oppName, mode: 'beat-score' };
+        return;
+      }
+      mmCreateChallenge({ uid: oppUid, name: oppName }, mode);
+    }).catch(function(){});
+  }
+  if(ev.data.type === 'holo-challenge' && ev.data.game === 'arcade-match' && ev.data.mode){
+    mmCreateChallenge({ uid: ev.data.uid, name: ev.data.name }, ev.data.mode);
+  }
+});
+
+/* --- test hooks --- */
+window.__mm = window.__mm || {};
+window.__mm.duel = {
+  get game(){ return mmDuelGame; },
+  get lastWin(){ return mmLastWin; },
+  get rematchPending(){ return mmRematchPending; },
+  setInviteLive: function(v){ INVITE_LIVE = !!v; paintInvite(); },
+  get inviteLive(){ return INVITE_LIVE; },
+  setAuth: function(a){ mmAuth = a; },
+  setLastWin: function(w){ mmLastWin = w; },
+  setFriends: function(f){ mmFriendList = f; },
+  openPicker: mmEnterDuel,
+  createChallenge: mmCreateChallenge,
+  accept: mmAcceptMatch,
+  decline: mmDeclineMatch,
+  open: mmOpenMatch,
+  onWin: mmDuelOnWin,
+  clear: mmDuelClear,
+  tick: mmPollTick,
+  modes: MM_MODES,
+  noticeFor: mmModeNotice,
+  resultNoticeFor: mmResultNotice
+};
+
+mmAuthLoad();
+mmBootCheck();
+
+})();
+</script>
+
+<script>
+/* INSERT-COIN-2026-11-22: place the blinking line under the title
+   on games with a start button; remove it once play starts. */
+(function(){try{
+  if(document.querySelector('.insert-coin'))return;
+  var ids=['btnStart','startBtn','playBtn','btnPlay','newBtn','newGameBtn','btnNew'];
+  var start=null,i,b;
+  for(i=0;i<ids.length;i++){start=document.getElementById(ids[i]);if(start)break;}
+  if(!start){var btns=document.querySelectorAll('button');for(i=0;i<btns.length;i++){b=btns[i];if(/^(\u25b6\s*)?(start game|start|play|new game|begin)$/i.test((b.textContent||'').trim())){start=b;break;}}}
+  if(!start)return;
+  var h=document.querySelector('h1')||document.querySelector('h2');if(!h||!h.parentNode)return;
+  var p=document.createElement('p');p.className='insert-coin';p.setAttribute('aria-hidden','true');p.textContent='INSERT COIN TO CONTINUE';
+  h.parentNode.insertBefore(p,h.nextSibling);
+  start.addEventListener('click',function(){if(p.parentNode)p.parentNode.removeChild(p);});
+}catch(e){}})();
+</script>
+</body>
+</html>
