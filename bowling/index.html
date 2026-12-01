@@ -388,6 +388,14 @@
       .gameover .newbest { display: none; font-weight: 800; color: var(--good); }
       .gameover .newbest.show { display: block; }
 
+      /* BOWLING-ACCEPT-POPUP-2026-12-01 (Holo 10:33 "In game pop up to accept"):
+         the invitee accepts a waiting Bowling duel from a pop-up INSIDE the
+         game — same .gameover overlay pattern (centred over the lane, inside
+         the gameplay box), so no resize and no scrolling in gameplay. */
+      .bw-accept .bw-accept-details { font-weight: 800; color: var(--ink); }
+      .bw-accept-err { display: none; font-weight: 800; color: #ff6b6b; }
+      .bw-accept-err.show { display: block; }
+
       /* ---------- Rules view ---------- */
       .rules-view { display: none; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px; }
       .rules-view.show { display: block; }
@@ -732,6 +740,24 @@ a{color:var(--ha-cyan)}
               </div>
               <!-- BOWLING-MULTIPLAYER-2026-11-27: duel end-panel coin line. -->
               <p class="bw-duel-coin" id="bwDuelCoin" style="display:none">INSERT COIN TO CONTINUE</p>
+            </section>
+
+            <!-- BOWLING-ACCEPT-POPUP-2026-12-01 (Holo 10:33 "In game pop up to accept"):
+                 the invitee accepts a waiting Bowling duel from INSIDE the game.
+                 Shown only when the opener is the invitee (bUid) of a waiting
+                 match — the challenger never sees it. Same .gameover overlay
+                 pattern as the game-over panel: centred over the lane, inside
+                 the gameplay box. -->
+            <section class="gameover bw-accept" id="bwAcceptPop" aria-label="Bowling duel challenge">
+              <h2>🎳 Bowling duel!</h2>
+              <p><strong id="bwAcceptName">Opponent</strong> challenged you to a Bowling duel.</p>
+              <p class="bw-accept-details" id="bwAcceptDetails">Alternate frames · Hard</p>
+              <p class="bw-accept-err" id="bwAcceptErr" role="alert"></p>
+              <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+                <button class="btn primary" id="bwAcceptBtn" type="button" style="min-width:170px">✅ Accept challenge</button>
+                <button class="btn" id="bwDeclineBtn" type="button" style="min-width:120px">Decline</button>
+                <button class="btn" id="bwAcceptExitBtn" type="button" style="min-width:120px">Exit</button>
+              </div>
             </section>
           </div>
 
@@ -2405,6 +2431,76 @@ a{color:var(--ha-cyan)}
         }, 1400);
       }
 
+      /* BOWLING-ACCEPT-POPUP-2026-12-01 (Holo 10:33 "In game pop up to accept"):
+         the invitee accepts a waiting Bowling duel from a pop-up INSIDE the
+         game. The old "accept it in the Arcade to start" message was a dead
+         end — the hub's only Accept button lives in #turnPlay, hidden while
+         the Bowling pane is showing, and Bowling had no game-side accept at
+         all (unlike Battleship/Cribbage). Only the invitee (bUid) ever sees
+         the pop-up. Accept PATCHes {status:'playing', turn:m.xUid, updatedAt}
+         — a partial PATCH, so the match's board/state survive (R4 .validate
+         needs them for Bowling). The accepter bowls first (D7): for a duel
+         the invitee accepted, xUid is the accepter. Decline PATCHes
+         {status:'declined', updatedAt}; Exit leaves the match waiting and
+         returns to solo, so the invitee can come back to it later. A failed
+         PATCH shows its error in the pop-up — never swallowed silently. */
+      var bwAcceptBusy = false;
+      function bwAcceptModeLabel(mode) { return mode === "full-game-each" ? "Full game each" : "Alternate frames"; }
+      function bwAcceptDiffLabel(d) { return d ? d.charAt(0).toUpperCase() + d.slice(1) : "Normal"; }
+      function bwShowAcceptPop(m) {
+        var me = bwUid();
+        if (!m || m.status !== "waiting" || m.bUid !== me) return;
+        $("bwAcceptName").textContent = bwOtherName(m, me);
+        $("bwAcceptDetails").textContent = bwAcceptModeLabel(m.state.mode) + " · " + bwAcceptDiffLabel(m.state.difficulty);
+        $("bwAcceptErr").classList.remove("show");
+        $("bwAcceptBtn").disabled = false; $("bwDeclineBtn").disabled = false;
+        $("gameOver").classList.remove("show");
+        $("bwAcceptPop").classList.add("show");
+        setMsg("Duel from " + bwOtherName(m, me) + " — accept or decline to start.");
+      }
+      function bwHideAcceptPop() { var p = $("bwAcceptPop"); if (p) p.classList.remove("show"); }
+      function bwAcceptDuel() {
+        if (!bwMatch || !bwMid || bwMatch.status !== "waiting" || bwMatch.bUid !== bwUid() || bwAcceptBusy) return;
+        bwAcceptBusy = true;
+        $("bwAcceptBtn").disabled = true; $("bwDeclineBtn").disabled = true;
+        var m = bwMatch, mid = bwMid, now = Date.now();
+        bwApi("PATCH", "/turnMatches/" + encodeURIComponent(mid), { status: "playing", turn: m.xUid, updatedAt: now }).then(function (r) {
+          bwAcceptBusy = false;
+          $("bwAcceptBtn").disabled = false; $("bwDeclineBtn").disabled = false;
+          if (r === null) {
+            var e = $("bwAcceptErr");
+            e.textContent = "⚠️ That did not save — try again in a moment.";
+            e.classList.add("show");
+            return;
+          }
+          m.status = "playing"; m.turn = m.xUid; m.updatedAt = now; bwMatch = m;
+          bwSeenMoves = m.moves || 0; bwSeenUpdated = now;
+          bwHideAcceptPop();
+          setMsg(m.turn === bwUid() ? "Your turn — bowl frame " + S.frame + "." : "They bowl first — watch the lane.");
+          renderScoreboard(); updateControls();
+        });
+      }
+      function bwDeclineDuel() {
+        if (!bwMatch || !bwMid || bwMatch.status !== "waiting" || bwMatch.bUid !== bwUid() || bwAcceptBusy) return;
+        bwAcceptBusy = true;
+        $("bwAcceptBtn").disabled = true; $("bwDeclineBtn").disabled = true;
+        var mid = bwMid, now = Date.now();
+        bwApi("PATCH", "/turnMatches/" + encodeURIComponent(mid), { status: "declined", updatedAt: now }).then(function (r) {
+          bwAcceptBusy = false;
+          $("bwAcceptBtn").disabled = false; $("bwDeclineBtn").disabled = false;
+          if (r === null) {
+            var e = $("bwAcceptErr");
+            e.textContent = "⚠️ That did not save — try again in a moment.";
+            e.classList.add("show");
+            return;
+          }
+          bwHideAcceptPop();
+          bwLeaveToSolo();
+          setMsg("You declined the duel.");
+        });
+      }
+      function bwAcceptExit() { bwHideAcceptPop(); bwLeaveToSolo(); }
+
       /* ---------- join / poll / apply ---------- */
       function bwJoinMatch(mid) {
         var me = bwUid();
@@ -2435,7 +2531,13 @@ a{color:var(--ha-cyan)}
           bwRenderDuelCards();
           $("gameOver").classList.remove("show");
           if (m.status === "waiting") {
-            setMsg(m.aUid === me ? ("Waiting for " + bwOtherName(m, me) + " to accept…") : ("Duel from " + bwOtherName(m, me) + " — accept it in the Arcade to start."));
+            if (m.aUid === me) {
+              setMsg("Waiting for " + bwOtherName(m, me) + " to accept…");
+            } else {
+              /* BOWLING-ACCEPT-POPUP-2026-12-01: the invitee gets the in-game
+                 accept pop-up instead of the old dead-end message. */
+              bwShowAcceptPop(m);
+            }
           } else if (m.status === "won" || m.status === "draw") {
             bwShowDuelEnd(currentScore(S.rolls), currentScore(S.rolls) === 300);
           } else if (bwFrameBall(S.rolls).frame > 10) {
@@ -2465,6 +2567,10 @@ a{color:var(--ha-cyan)}
           var wasStatus = bwMatch.status, wasTurn = bwMatch.turn;
           bwNormalizeState(m);
           bwMatch = m; bwSeenMoves = m.moves || 0; bwSeenUpdated = m.updatedAt || 0;
+          /* BOWLING-ACCEPT-POPUP-2026-12-01: the match left "waiting" (accepted
+             in the hub, declined, left, expired, or finished) — the accept
+             pop-up must not linger over the lane. */
+          if (m.status !== "waiting") bwHideAcceptPop();
           /* 7-day lazy expiry. */
           if ((m.status === "playing" || m.status === "waiting") && m.updatedAt && (Date.now() - m.updatedAt) > 7 * 86400000) {
             bwApi("PATCH", "/turnMatches/" + encodeURIComponent(bwMid), { status: "expired", updatedAt: Date.now() });
@@ -2571,6 +2677,9 @@ a{color:var(--ha-cyan)}
         bwChallenge(opp, name, firstUid, mode, diff, timer);
       }
       function bwRestoreSolo() {
+        /* BOWLING-ACCEPT-POPUP-2026-12-01: returning to solo must also clear
+           the accept pop-up (e.g. "Leave duel" tapped while it is up). */
+        bwHideAcceptPop();
         difficulty = LS.get("bowling.difficulty", "normal");
         diffSel.value = difficulty;
         practiceMode = false;
@@ -2643,6 +2752,10 @@ a{color:var(--ha-cyan)}
         setMatch: function (mid, m) { if (mid) bwMatchList[mid] = m; bwMid = mid || null; bwMatch = m || null; if (m) { bwSeenMoves = m.moves || 0; bwSeenUpdated = m.updatedAt || 0; } return bwMatch; }
       };
       $("bwLeaveBtn").addEventListener("click", bwLeave);
+      /* BOWLING-ACCEPT-POPUP-2026-12-01: in-game accept pop-up buttons. */
+      $("bwAcceptBtn").addEventListener("click", bwAcceptDuel);
+      $("bwDeclineBtn").addEventListener("click", bwDeclineDuel);
+      $("bwAcceptExitBtn").addEventListener("click", bwAcceptExit);
       bwBoot();
 
       setMsg("Drag the ball to aim, then set your power.");
