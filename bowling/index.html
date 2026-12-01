@@ -1773,10 +1773,118 @@ a{color:var(--ha-cyan)}
       $("playRealBtn").addEventListener("click", function () { if (bwMatch) { bwLeaveToSolo(); return; } setPractice(false); });
 
       /* ================= Drawing ================= */
-      function drawPin(x, y, fall, wob, rot, stripe) { /* BOWLING-DISCO-LANES-2026-11-27: per-pin neon stripe */
+      /* BOWLING-CHRISTMAS-TREES-2026-12-01: Christmas tree pins + red ball + Santa's
+         Lanes name + snowfall, December-only (getMonth()===11). The Disco Lanes neon
+         lane is the permanent Bowling theme and stays all year; only the pins, ball,
+         lane name and snow are seasonal, so on Jan 1 the game reverts to regular
+         pins + hot pink ball + "DISCO LANES" with no second push. Tree art is the
+         code-drawn tree from the approved preview (bowling-christmas-trees-preview.html):
+         three green tiers, brown trunk, gold star on every tree, six glowing lights
+         twinkling per-tree. Ball red is Holo's Nov 27 pick (red-ball preview). */
+      var BOWL_XMAS = (function () { try { return new Date().getMonth() === 11; } catch (e) { return false; } })();
+      var LIGHT_COLORS = ["#ff4d4d", "#ffd76a", "#00e5ff", "#ff5fd0"];
+      var LIGHTS = [
+        { x: 0,  y: -11, c: 1 },
+        { x: -4, y: -4,  c: 0 },
+        { x: 4,  y: -4,  c: 2 },
+        { x: -6, y: 3,   c: 3 },
+        { x: 0,  y: 3,   c: 1 },
+        { x: 6,  y: 3,   c: 0 }
+      ];
+      function starPath(ctx, x, y, rO, rI) {
+        ctx.beginPath();
+        for (var i = 0; i < 10; i++) {
+          var r = (i % 2 === 0) ? rO : rI;
+          var a = -Math.PI / 2 + i * Math.PI / 5;
+          var px = x + Math.cos(a) * r, py = y + Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+      }
+      function drawTree(ctx, x, y, s, t, phase) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(s, s);
+        /* soft shadow under the tree */
+        ctx.fillStyle = "rgba(0,0,0,.3)";
+        ctx.beginPath(); ctx.ellipse(0, 13.5, 9, 3, 0, 0, 6.29); ctx.fill();
+        /* trunk */
+        ctx.fillStyle = "#7a4a21";
+        ctx.fillRect(-2.5, 8, 5, 5.5);
+        /* three tiers, light (top) to dark (bottom), with a soft green glow so the
+           tree pops against the near-black lane */
+        var tiers = [
+          { apex: -15, base: -7, hw: 5,   col: "#3ecf6e" },
+          { apex: -11, base: -2, hw: 7.5, col: "#2bb25e" },
+          { apex: -6,  base: 7,  hw: 10,  col: "#1e9e50" }
+        ];
+        ctx.shadowColor = "rgba(80,255,150,.5)";
+        ctx.shadowBlur = 7;
+        tiers.forEach(function (tr) {
+          ctx.fillStyle = tr.col;
+          ctx.beginPath();
+          ctx.moveTo(0, tr.apex);
+          ctx.lineTo(-tr.hw, tr.base);
+          ctx.lineTo(tr.hw, tr.base);
+          ctx.closePath();
+          ctx.fill();
+        });
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = "rgba(0,50,20,.55)";
+        ctx.lineWidth = 0.8;
+        tiers.forEach(function (tr) {
+          ctx.beginPath();
+          ctx.moveTo(0, tr.apex);
+          ctx.lineTo(-tr.hw, tr.base);
+          ctx.lineTo(tr.hw, tr.base);
+          ctx.closePath();
+          ctx.stroke();
+        });
+        /* glowing Christmas lights — additive, twinkling, hot white core */
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        LIGHTS.forEach(function (L, i) {
+          var col = LIGHT_COLORS[L.c];
+          var a = 0.55 + 0.45 * Math.sin(t / 300 + phase + i * 1.1);
+          ctx.globalAlpha = a;
+          ctx.shadowColor = col;
+          ctx.shadowBlur = 5;
+          ctx.fillStyle = col;
+          ctx.beginPath(); ctx.arc(L.x, L.y, 1.7, 0, 6.29); ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = "rgba(255,255,255,.95)";
+          ctx.beginPath(); ctx.arc(L.x, L.y, 0.8, 0, 6.29); ctx.fill();
+        });
+        ctx.restore();
+        /* gold star on top, gently pulsing */
+        var pulse = 1 + 0.12 * Math.sin(t / 350 + phase);
+        ctx.save();
+        ctx.shadowColor = "#ffd76a";
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = "#ffd76a";
+        starPath(ctx, 0, -17.5, 3.4 * pulse, 1.5 * pulse);
+        ctx.fill();
+        ctx.restore();
+        ctx.restore();
+      }
+      /* December snowfall (screen space, 660x400): gentle, like the preview. */
+      var SNOW_FLAKES = [];
+      (function () { for (var f = 0; f < 50; f++) SNOW_FLAKES.push({ x: Math.random() * 660, y: Math.random() * 400, s: 1 + Math.random() * 2.2, v: 0.4 + Math.random() * 0.9, d: Math.random() * 6.28 }); })();
+      function drawSnow(now) {
+        ctx.save();
+        SNOW_FLAKES.forEach(function (fl) {
+          fl.y += fl.v; fl.x += Math.sin(now / 900 + fl.d) * 0.3;
+          if (fl.y > 400) { fl.y = -4; fl.x = Math.random() * 660; }
+          ctx.fillStyle = "rgba(255,255,255,.85)";
+          ctx.beginPath(); ctx.arc(fl.x, fl.y, fl.s, 0, 6.29); ctx.fill();
+        });
+        ctx.restore();
+      }
+      function drawPin(x, y, fall, wob, rot, stripe, now, phase) { /* BOWLING-DISCO-LANES-2026-11-27: per-pin neon stripe; BOWLING-CHRISTMAS-TREES-2026-12-01: now + phase drive the tree lights */
         ctx.save();
         ctx.translate(x, y);
         if (fall > 0) { ctx.rotate((rot || 0) + fall * 1.5 * (wob > 3 ? 1 : -1)); ctx.globalAlpha = 1 - fall * 0.85; var s = 1 - fall * 0.25; ctx.scale(s, s); }
+        if (BOWL_XMAS) { drawTree(ctx, 0, 0, 1, now, phase || 0); ctx.restore(); return; } /* BOWLING-CHRISTMAS-TREES-2026-12-01: tree pin in December, regular pin otherwise */
         // shadow
         ctx.fillStyle = "rgba(0,0,0,.25)";
         ctx.beginPath(); ctx.ellipse(0, 9, 9, 3.4, 0, 0, 6.29); ctx.fill();
@@ -1813,9 +1921,14 @@ a{color:var(--ha-cyan)}
         // backdrop / pit
         ctx.fillStyle = "#0a0618"; ctx.fillRect(0, 0, W, H);
         ctx.fillStyle = "#120a24"; ctx.fillRect(0, 0, W, 30);
-        ctx.fillStyle = "#ff5fd0"; /* BOWLING-DISCO-LANES-2026-11-27: glowing neon pink lane name */
         ctx.font = "700 11px Archivo, sans-serif"; ctx.textAlign = "center";
-        ctx.fillText("· DISCO LANES ·", W / 2, 20); /* BOWLING-DISCO-LANES-2026-11-27 */
+        if (BOWL_XMAS) { /* BOWLING-CHRISTMAS-TREES-2026-12-01: Santa's Lanes in gold, December only */
+          ctx.save(); ctx.shadowColor = "#ff2ea6"; ctx.shadowBlur = 12; ctx.fillStyle = "#ffd76a";
+          ctx.fillText("· SANTA'S LANES ·", W / 2, 20); ctx.restore();
+        } else {
+          ctx.fillStyle = "#ff5fd0"; /* BOWLING-DISCO-LANES-2026-11-27: glowing neon pink lane name */
+          ctx.fillText("· DISCO LANES ·", W / 2, 20); /* BOWLING-DISCO-LANES-2026-11-27 */
+        }
 
         // gutters
         ctx.fillStyle = "#1a1030";
@@ -1858,11 +1971,11 @@ a{color:var(--ha-cyan)}
 
         // pins (draw back rows first)
         var sorted = S.pins.slice().sort(function (a, b) { return a.y - b.y; });
-        sorted.forEach(function (p, idx) { if (p.up || p.fall < 1) drawPin(p.fx !== undefined ? p.fx : p.x, p.fy !== undefined ? p.fy : p.y, p.up ? 0 : p.fall, p.wob, p.frot || 0, idx % 2 ? "#ffe14d" : "#ff2ea6"); }); /* BOWLING-DISCO-LANES-2026-11-27: stripes alternate neon pink / yellow */
+        sorted.forEach(function (p, idx) { if (p.up || p.fall < 1) drawPin(p.fx !== undefined ? p.fx : p.x, p.fy !== undefined ? p.fy : p.y, p.up ? 0 : p.fall, p.wob, p.frot || 0, idx % 2 ? "#ffe14d" : "#ff2ea6", now, idx * 0.9); }); /* BOWLING-DISCO-LANES-2026-11-27: stripes alternate neon pink / yellow; BOWLING-CHRISTMAS-TREES-2026-12-01: now + per-tree phase */
 
         // ball trail
         S.ball.trail.forEach(function (t, idx) {
-          ctx.fillStyle = "rgba(255,47,166," + (idx / S.ball.trail.length * 0.18) + ")";
+          ctx.fillStyle = (BOWL_XMAS ? "rgba(230,0,0," : "rgba(255,47,166,") + (idx / S.ball.trail.length * 0.18) + ")"; /* BOWLING-CHRISTMAS-TREES-2026-12-01: red trail in December */
           ctx.beginPath(); ctx.arc(t.x, t.y, BALL_R * 0.9, 0, 6.29); ctx.fill();
         });
         // ball
@@ -1870,7 +1983,8 @@ a{color:var(--ha-cyan)}
         ctx.fillStyle = "rgba(0,0,0,.3)";
         ctx.beginPath(); ctx.ellipse(b.x, b.y + BALL_R - 2, BALL_R, 4.5, 0, 0, 6.29); ctx.fill();
         var bg = ctx.createRadialGradient(b.x - 5, b.y - 6, 2, b.x, b.y, BALL_R + 2);
-        bg.addColorStop(0, "#ff7ad9"); bg.addColorStop(0.55, "#e6009e"); bg.addColorStop(1, "#4d0050");
+        /* BOWLING-CHRISTMAS-TREES-2026-12-01: red ball in December (Holo's Nov 27 pick); hot pink the rest of the year. */
+        bg.addColorStop(0, BOWL_XMAS ? "#ff9a8a" : "#ff7ad9"); bg.addColorStop(0.55, BOWL_XMAS ? "#e60000" : "#e6009e"); bg.addColorStop(1, BOWL_XMAS ? "#4d0000" : "#4d0050");
         ctx.fillStyle = bg;
         ctx.beginPath(); ctx.arc(b.x, b.y, BALL_R, 0, 6.29); ctx.fill();
         ctx.fillStyle = "rgba(10,10,25,.75)";
@@ -1879,6 +1993,7 @@ a{color:var(--ha-cyan)}
         ctx.beginPath(); ctx.arc(b.x - 5, b.y - 6, 3, 0, 6.29); ctx.fill();
         ctx.restore();
         drawDisco(now); /* BOWLING-DISCO-LANES-2026-11-27: neon edge glow + twinkle (screen space, under the celebrations) */
+        if (BOWL_XMAS) drawSnow(now); /* BOWLING-CHRISTMAS-TREES-2026-12-01: gentle snowfall, December only */
         /* BOWLING-ANIMATIONS-2026-11-27: screen-space celebrations — lane flash, fireworks, particles. */
         if (S.flash > 0) { ctx.fillStyle = "rgba(255,180,58," + (S.flash * 0.22).toFixed(3) + ")"; ctx.fillRect(0, 0, 660, 400); }
         drawFireworks();
@@ -2813,6 +2928,144 @@ if (window.HoloGamepad) HoloGamepad.bind({ keys: { action: 'Space', left: 'Arrow
   sync();
   window.addEventListener('resize', sync);
 })();
+</script>
+<!-- CHRISTMAS-TWIST-MENUS-DECEMBER-2026-12-01: December-only Christmas menus (How to play tutorial, Rules view, Feedback sheets, game-over panel, duel accept pop-up, toolbar + difficulty) for this Christmas twist. Self-expires: the script below only adds html.december-menus when new Date().getMonth()===11, so on Jan 1 the menus revert to the twist's regular styling with no second push. Delete this whole block to lift it. Menus only — gameplay, lane, pins, ball, scoring, difficulty logic, duel/match logic and animations untouched. Bowling has no in-file start pop-up (the hub pop-up is the start menu) and no pause overlay, so the dressed menu surfaces are the two .overlay sheets, the #rulesView view, the #gameOver panel, the #bwAcceptPop accept pop-up, the toolbar buttons and the #diffSel difficulty select. Workspace only, NOT pushed. -->
+<style id="december-menus-style">
+/* December menus: red/green/white only, NO yellow text. Primary buttons Christmas red
+   + white text + candy-cane border + bumpy snow cap (Gift Drop's edge: repeating
+   radial-gradient circles, 16px repeat). Secondary buttons green + white text +
+   thin candy-cane border. Menu panels dark green + candy-cane borders. */
+/* Menu sheets (How to play tutorial #tutorialOverlay, Feedback #feedbackOverlay). */
+html.december-menus .overlay .sheet{
+  background:linear-gradient(#0d2b18,#123b2a) padding-box,
+    repeating-linear-gradient(-45deg,#fff 0 12px,#c8102e 12px 24px) border-box;
+  border:3px solid transparent; color:#fff;
+}
+html.december-menus .overlay .sheet h2,
+html.december-menus .overlay .sheet h3{color:#fff}
+html.december-menus .overlay .sheet p,
+html.december-menus .overlay .sheet li{color:#eaf5ec}
+html.december-menus .overlay .sheet #fbSaved,
+html.december-menus .overlay .sheet #fbPrev{color:#eaf5ec}
+html.december-menus .overlay .sheet .step-dots i{background:rgba(255,255,255,.35)}
+html.december-menus .overlay .sheet .step-dots i.on{background:#fff}
+html.december-menus .overlay .sheet textarea{background:#0d2b18;color:#fff;border:2px solid transparent;
+  background:linear-gradient(#0d2b18,#0d2b18) padding-box,
+    repeating-linear-gradient(-45deg,#fff 0 8px,#c8102e 8px 16px) border-box;
+}
+html.december-menus .overlay .sheet textarea::placeholder{color:#cfe8d4}
+html.december-menus .overlay .sheet .stars button{color:#fff;background:#123b2a;border-color:rgba(255,255,255,.4)}
+html.december-menus .overlay .sheet .stars button.on{color:#fff;border-color:#fff;background:#c8102e}
+/* Sheet buttons: secondary green, primary red + snow cap. The explicit #fbSave rule
+   beats the base gold ID rule (the yellow gradient list covering #fbSave). */
+html.december-menus .overlay .btn{
+  background:linear-gradient(#2e9e4f,#1d7a3a) padding-box,
+    repeating-linear-gradient(-45deg,#fff 0 8px,#1d7a3a 8px 16px) border-box;
+  border:2px solid transparent; color:#fff;
+  box-shadow:0 4px 0 rgba(0,0,0,.35);
+}
+html.december-menus .overlay .btn.primary,
+html.december-menus #fbSave{
+  position:relative;
+  background:linear-gradient(#e03131,#c8102e) padding-box,
+    repeating-linear-gradient(-45deg,#fff 0 10px,#c8102e 10px 20px) border-box;
+  border:3px solid transparent; color:#fff;
+  box-shadow:0 0 18px rgba(224,49,49,.55),0 4px 0 #7a0d1d;
+}
+html.december-menus .overlay .btn.primary::before,
+html.december-menus #fbSave::before{
+  content:'';position:absolute;left:14px;right:14px;top:-3px;height:10px;
+  background-image:radial-gradient(circle at 8px 1px,#ffffff 7px,rgba(255,255,255,0) 8px);background-size:16px 10px;background-repeat:repeat-x;pointer-events:none;
+}
+/* Rules view (#rulesView): dark green + candy-cane border, white text. */
+html.december-menus .rules-view{
+  background:linear-gradient(#0d2b18,#123b2a) padding-box,
+    repeating-linear-gradient(-45deg,#fff 0 12px,#c8102e 12px 24px) border-box;
+  border:3px solid transparent; color:#fff;
+}
+html.december-menus .rules-view h2,
+html.december-menus .rules-view h3{color:#fff}
+html.december-menus .rules-view p,
+html.december-menus .rules-view li{color:#eaf5ec}
+html.december-menus .rules-view th,
+html.december-menus .rules-view td{border-color:rgba(255,255,255,.4)}
+html.december-menus .rules-view th{background:#123b2a;color:#fff}
+html.december-menus .rules-view #backToGameBtn{
+  position:relative;
+  background:linear-gradient(#e03131,#c8102e) padding-box,
+    repeating-linear-gradient(-45deg,#fff 0 10px,#c8102e 10px 20px) border-box;
+  border:3px solid transparent; color:#fff;
+  box-shadow:0 0 18px rgba(224,49,49,.55),0 4px 0 #7a0d1d;
+}
+html.december-menus .rules-view #backToGameBtn::before{
+  content:'';position:absolute;left:14px;right:14px;top:-3px;height:10px;
+  background-image:radial-gradient(circle at 8px 1px,#ffffff 7px,rgba(255,255,255,0) 8px);background-size:16px 10px;background-repeat:repeat-x;pointer-events:none;
+}
+/* Game-over panel (#gameOver) + duel accept pop-up (#bwAcceptPop): dark green + candy-cane border, white text. */
+html.december-menus .gameover{
+  background:linear-gradient(#0d2b18,#123b2a) padding-box,
+    repeating-linear-gradient(-45deg,#fff 0 12px,#c8102e 12px 24px) border-box;
+  border:3px solid transparent; color:#fff;
+}
+html.december-menus .gameover h2{color:#fff}
+html.december-menus .gameover .final{color:#fff}
+html.december-menus .gameover p{color:#eaf5ec}
+html.december-menus .gameover .newbest{color:#7dff9e}
+html.december-menus .gameover #bwDuelCoin{color:#fff}
+html.december-menus .gameover #bwAcceptDetails{color:#fff}
+html.december-menus .gameover #bwAcceptErr{color:#ffb3b3}
+html.december-menus .gameover #playAgainBtn,
+html.december-menus .gameover #bwAcceptBtn{
+  position:relative;
+  background:linear-gradient(#e03131,#c8102e) padding-box,
+    repeating-linear-gradient(-45deg,#fff 0 10px,#c8102e 10px 20px) border-box;
+  border:3px solid transparent; color:#fff;
+  box-shadow:0 0 18px rgba(224,49,49,.55),0 4px 0 #7a0d1d;
+}
+html.december-menus .gameover #playAgainBtn::before,
+html.december-menus .gameover #bwAcceptBtn::before{
+  content:'';position:absolute;left:14px;right:14px;top:-3px;height:10px;
+  background-image:radial-gradient(circle at 8px 1px,#ffffff 7px,rgba(255,255,255,0) 8px);background-size:16px 10px;background-repeat:repeat-x;pointer-events:none;
+}
+html.december-menus .gameover #playRealBtn,
+html.december-menus .gameover #bwDeclineBtn,
+html.december-menus .gameover #bwAcceptExitBtn{
+  background:linear-gradient(#2e9e4f,#1d7a3a) padding-box,
+    repeating-linear-gradient(-45deg,#fff 0 8px,#1d7a3a 8px 16px) border-box;
+  border:2px solid transparent; color:#fff;
+  box-shadow:0 4px 0 rgba(0,0,0,.35);
+}
+/* Toolbar menu-opening buttons: green. New game = red primary + snow cap (the explicit
+   #newGameBtn rule beats the base gold ID rule). Practice keeps its teal .active state. */
+html.december-menus #rulesBtn,
+html.december-menus #tutorialBtn,
+html.december-menus #feedbackBtn,
+html.december-menus #practiceBtn:not(.active){
+  background:linear-gradient(#2e9e4f,#1d7a3a) padding-box,
+    repeating-linear-gradient(-45deg,#fff 0 8px,#1d7a3a 8px 16px) border-box;
+  border:2px solid transparent; color:#fff;
+  box-shadow:0 4px 0 rgba(0,0,0,.35);
+}
+html.december-menus #newGameBtn{
+  position:relative;
+  background:linear-gradient(#e03131,#c8102e) padding-box,
+    repeating-linear-gradient(-45deg,#fff 0 10px,#c8102e 10px 20px) border-box;
+  border:3px solid transparent; color:#fff;
+  box-shadow:0 0 18px rgba(224,49,49,.55),0 4px 0 #7a0d1d;
+}
+html.december-menus #newGameBtn::before{
+  content:'';position:absolute;left:14px;right:14px;top:-3px;height:10px;
+  background-image:radial-gradient(circle at 8px 1px,#ffffff 7px,rgba(255,255,255,0) 8px);background-size:16px 10px;background-repeat:repeat-x;pointer-events:none;
+}
+/* Difficulty select: dark green, white text, candy-cane edge. */
+html.december-menus #diffSel{
+  background:#123b2a;color:#fff;border:2px solid transparent;
+  background:linear-gradient(#123b2a,#123b2a) padding-box,
+    repeating-linear-gradient(-45deg,#fff 0 8px,#c8102e 8px 16px) border-box;
+}
+</style>
+<script>/* December-only Christmas menus: add html.december-menus in December only. */
+(function(){try{if(new Date().getMonth()===11){document.documentElement.classList.add('december-menus');}}catch(e){}})();
 </script>
 </body>
 </html>
