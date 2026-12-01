@@ -421,6 +421,19 @@ a{color:var(--ha-cyan)}
 .insert-coin{font-family:var(--ha-pixel,"Press Start 2P","Courier New",monospace);font-size:10px;line-height:1.8;color:var(--ha-gold,#ffb020);text-align:center;letter-spacing:1px;margin:8px 0 4px;animation:haCoinBlink 1.6s steps(2) infinite;text-shadow:0 0 12px rgba(255,176,32,.55)}
 @media (prefers-reduced-motion: reduce){.insert-coin{animation:none}}
 </style>
+<style id="xmas-win-jingle-2026-12-01">
+/* Christmas win jingle mute icon (2026-12-01): small transparent mute button on the
+   gameplay box, top corner of the canvas, above the overlays. Transparent background,
+   no solid fill; JS glues it to the canvas top-right corner in fit(). */
+#btnXmasMute{ position:absolute; z-index:6; width:26px; height:26px; padding:2px; background:transparent; border:1px solid rgba(255,255,255,.45); border-radius:8px; color:#ffffff; cursor:pointer; line-height:0; opacity:.9; }
+#btnXmasMute:hover{ border-color:#ffffff; opacity:1; }
+#btnXmasMute.muted{ opacity:.55; }
+#btnXmasMute svg{ width:20px; height:20px; display:block; }
+</style>
+</head>
+<style>/* CHRISTMAS-WIN-JINGLE-2026-12-01: pin the mute icon to the gameplay-box top-right corner (the copied Reindeer rules carry position:absolute; Reindeer glues it in fit(), these games pin it in CSS) + make the box the positioning context where it is not one already. */
+#btnXmasMute{top:8px;right:8px;min-height:0}
+</style>
 </head>
 <body>
 <div class="wrap">
@@ -445,6 +458,7 @@ a{color:var(--ha-cyan)}
     <section class="machine" aria-label="Claw machine">
       <div class="machine-head">✨ CLAW MACHINE ✨<small>Play money only — tokens &amp; tickets are just for fun</small></div>
       <div class="glass" id="glass">
+    <button id="btnXmasMute" aria-label="Mute sound" aria-pressed="false" title="Mute sound"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3z" fill="currentColor"/><path d="M16 8a5 5 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
         <div class="rail"></div>
         <div class="row-label" id="rowLabel">Row: Middle</div>
         <div class="claw-wrap" id="clawWrap" style="left:50%">
@@ -671,6 +685,53 @@ var ROW_STYLE = [
 ];
 
 function $(id){ return document.getElementById(id); }
+/* ---- Christmas win jingle (CHRISTMAS-WIN-JINGLE-RANDOM-2026-12-01):
+   4 WebAudio jingles, one at random per win. December-only.
+   Oscillators only, no audio files. ---- */
+var wjJing = {
+  A: { quarter: 0.138, notes: [[64,1],[64,1],[64,2],[64,1],[64,1],[64,2],[64,1],[67,1],[60,1],[62,1],[64,4],[65,1],[65,1],[65,1],[65,1],[65,1],[64,1],[64,1],[64,1],[64,1],[62,1],[62,1],[64,1],[62,2],[67,2],[72,0.25],[76,0.25],[79,0.25],[84,0.25]] },
+  B: { quarter: 0.17, notes: [[67,1],[72,1],[72,1],[74,1],[72,1],[71,1],[69,1],[69,1],[67,1],[74,1],[74,1],[76,1],[74,1],[72,1],[71,1],[67,1],[67,1],[76,1],[76,1],[77,1],[76,1],[74,1],[72,1],[72,2],[72,0.25],[76,0.25],[79,0.25],[84,0.25]] },
+  C: { quarter: 0.20, notes: [[62,1],[64,1],[66,1],[67,1],[66,1],[64,1],[62,1],[64,1],[66,1],[67,1],[66,1],[64,1],[62,1],[60,1],[59,1],[60,1],[62,1],[62,2],[74,0.25],[79,0.25],[83,0.25],[86,0.25]] },
+  D: { quarter: 0.22, notes: [[72,1],[76,1],[79,1],[84,1],[83,1],[79,1],[76,1],[72,1],[74,1],[77,1],[81,1],[86,1],[72,1],[76,1],[79,1],[84,2],[88,0.25],[91,0.25]] }
+};
+var wjKeys = ['A','B','C','D'];
+var wjCtx = null, wjBus = null, wjNodes = [];
+window.__winJingle = window.__winJingle || { played: {}, ctxState: 'none' };
+function wjMidiHz(m){ return 440 * Math.pow(2, (m - 69) / 12); }
+function wjCtxGet(){ try { if (!wjCtx) wjCtx = new (window.AudioContext||window.webkitAudioContext)(); if (wjCtx.state==='suspended') wjCtx.resume(); window.__winJingle.ctxState = wjCtx.state; return wjCtx; } catch(e){ return null; } }
+function wjBell(ctx, t, freq, dur, vol, type){ var o=ctx.createOscillator(), g=ctx.createGain(); o.type=type||'triangle'; o.frequency.value=freq; g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(vol,t+0.02); g.gain.exponentialRampToValueAtTime(0.0001,t+dur); o.connect(g); g.connect(wjBus); o.start(t); o.stop(t+dur+0.05); wjNodes.push(o); }
+function wjStop(){ wjNodes.forEach(function(o){ try{o.stop();}catch(e){} }); wjNodes=[]; if(wjBus){ try{wjBus.disconnect();}catch(e){} wjBus=null; } }
+function wjPlay(key){ var j=wjJing[key]; var ctx=wjCtxGet(); if(!ctx||!j) return false; wjStop(); wjBus=ctx.createGain(); wjBus.gain.value=0.9; wjBus.connect(ctx.destination); var t=ctx.currentTime+0.05, notes=0, bells=0, beats=0; j.notes.forEach(function(n){ var f=wjMidiHz(n[0]), d=n[1]*j.quarter; wjBell(ctx,t,f,d+0.22,0.22,'triangle'); wjBell(ctx,t,f*2,d+0.18,0.08,'sine'); notes++; beats+=n[1]; t+=d; }); var bt=ctx.currentTime+0.05; for(var b=0;b<beats;b++){ wjBell(ctx,bt,6272,0.07,0.035,'triangle'); wjBell(ctx,bt+0.05,8368,0.06,0.025,'triangle'); bells+=2; bt+=j.quarter; } wjBell(ctx,t-(j.quarter*1.0),130.81,0.5,0.30,'sine'); var dur=(t-ctx.currentTime)+0.3; window.__winJingle.played[key]={notesScheduled:notes,bellsScheduled:bells,duration:+dur.toFixed(2),ctxState:ctx.state,at:new Date().toISOString()}; window.__winJingle.ctxState=ctx.state; return true; }
+function playWinJingle(){ if (new Date().getMonth()!==11) return false; if (window.__xmasMuted) return false; var key = wjKeys[Math.floor(Math.random()*wjKeys.length)]; window.__winJingle.lastKey = key; return wjPlay(key); }
+window.playWinJingle = playWinJingle; /* test hook: the game file is an IIFE, so expose it like window.__rd below — console/verifier can call it */
+
+/* ---- Christmas mute (CHRISTMAS-WIN-JINGLE-RANDOM-2026-12-01): the small transparent
+   mute icon on the gameplay box. Toggles the win jingle AND the game's own SFX
+   (tone() checks window.__xmasMuted). Remembered per device (xmas-muted-2026).
+   Note: the snippet above keeps its own AudioContext on purpose — the hub's
+   HOLO-SOUND gate wraps window.AudioContext, so the jingle still follows the
+   hub Sound switch; the game's own ac()/tone() path is untouched. ---- */
+window.__xmasMuted = false;
+try { window.__xmasMuted = localStorage.getItem('xmas-muted-2026') === '1'; } catch (e) {}
+var XMAS_SPK_ON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3z" fill="currentColor"/><path d="M16 8a5 5 0 0 1 0 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+var XMAS_SPK_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3z" fill="currentColor"/><path d="M16 9l5 6M21 9l-5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+function xmasMuteSync(){
+  var b = $('btnXmasMute'); if (!b) return;
+  b.innerHTML = window.__xmasMuted ? XMAS_SPK_OFF : XMAS_SPK_ON;
+  b.setAttribute('aria-pressed', window.__xmasMuted ? 'true' : 'false');
+  b.setAttribute('aria-label', window.__xmasMuted ? 'Unmute sound' : 'Mute sound');
+  b.setAttribute('title', window.__xmasMuted ? 'Unmute sound' : 'Mute sound');
+  b.classList.toggle('muted', !!window.__xmasMuted);
+}
+function xmasMuteToggle(){
+  window.__xmasMuted = !window.__xmasMuted;
+  try { localStorage.setItem('xmas-muted-2026', window.__xmasMuted ? '1' : '0'); } catch (e) {}
+  if (window.__xmasMuted) wjStop();
+  xmasMuteSync();
+}
+$('btnXmasMute').addEventListener('click', function(){ xmasMuteToggle(); try { this.blur(); } catch (e) {} });
+xmasMuteSync();
+
 function storeGet(k, fb){ try{ var v = localStorage.getItem(k); return v==null?fb:JSON.parse(v); }catch(e){ return fb; } }
 function storeSet(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
 function toast(t){ var el=$("toast"); el.textContent=t; el.classList.add("show"); setTimeout(function(){el.classList.remove("show");},2200); }
@@ -896,6 +957,7 @@ function dropClaw(){
   }, 550);
 }
 function awardPlush(pl){
+  playWinJingle(); /* CHRISTMAS-WIN-JINGLE-RANDOM-2026-12-01: one of A/B/C/D at random (December only) — a present won is the win moment */
   var mult = DIFFS[diff].mult;
   var col = getCollection();
   var isDup = !practice && (col[pl.id] || 0) > 0;
