@@ -424,6 +424,11 @@ var decor = [];       /* {x,kind} signpost / elf passing by */
 var invulnT = 0, flashT = 0, waveT = 0;
 var spawnTimer = 1.2, decorTimer = 6;
 var reindeer = { x: 140, feet: GROUND, vy: 0, jumping: false };
+/* SANTA-SLEIGH-FIX-2026-11-30: sleigh contact line — trails reindeer.feet with a
+   heavy lag so the sleigh + Santa ride the jump instead of staying pinned to the
+   ground. sleighVy (px/s) drives the slight airborne tilt in drawSleigh. */
+var sleighFeet = GROUND;
+var sleighVy = 0;
 var difficulty = 'medium';
 var LS_BEST = 'reindeerDash.best', LS_BESTDIST = 'reindeerDash.bestDist', LS_DIFF = 'reindeerDash.difficulty';
 try {
@@ -568,6 +573,7 @@ function startGame(practice){
   invulnT = 0; flashT = 0; waveT = 3; /* Santa waves at the start */
   spawnTimer = 1.1; decorTimer = 5;
   reindeer = { x: 140, feet: GROUND, vy: 0, jumping: false };
+  sleighFeet = GROUND; sleighVy = 0; /* SANTA-SLEIGH-FIX-2026-11-30: sleigh starts on the ground with the reindeer */
   state = 'playing';
   $('pracBanner').classList.toggle('on', practiceMode);
   showNone();
@@ -695,6 +701,15 @@ function update(dt){
     reindeer.vy += 2600 * dt;
     if (reindeer.feet >= GROUND){ reindeer.feet = GROUND; reindeer.jumping = false; reindeer.vy = 0; }
   }
+  /* SANTA-SLEIGH-FIX-2026-11-30: the sleigh rides the jump. It chases
+     reindeer.feet with a heavy lag — slow to rise, quick to land together with
+     the reindeer — so the runners leave the ground instead of staying pinned. */
+  var prevSleighFeet = sleighFeet;
+  var kSleigh = (reindeer.feet < sleighFeet) ? 9 : 20; /* rising: heavy lag; falling/landed: catch up fast */
+  sleighFeet += (reindeer.feet - sleighFeet) * (1 - Math.exp(-kSleigh * dt));
+  if (sleighFeet > GROUND) sleighFeet = GROUND;
+  if (sleighFeet < reindeer.feet - 60) sleighFeet = reindeer.feet - 60; /* the reins only reach so far */
+  sleighVy = dt > 0 ? (sleighFeet - prevSleighFeet) / dt : 0;
   if (invulnT > 0) invulnT -= dt;
   if (flashT > 0) flashT -= dt;
   if (waveT > 0) waveT -= dt;
@@ -855,59 +870,209 @@ function drawReindeer(t){
   ctx.fillRect(x + 14, feet - 38, 5, 12);
   ctx.restore();
 }
-function drawSleigh(t){
-  if (!ctx) return;
-  var x = reindeer.x - 96, y = GROUND;
-  var bob = Math.sin(t * 6) * 1.5;
-  var waving = waveT > 0;
-  /* runners */
-  ctx.strokeStyle = '#ffd93b'; ctx.lineWidth = 3; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.moveTo(x - 6, y + 2); ctx.quadraticCurveTo(x + 30, y + 10, x + 66, y + 2); ctx.stroke();
-  /* sleigh body */
+/* SANTA-SLEIGH-FIX-2026-11-30: upgraded Santa + sleigh art, adopted from the
+   preview Holo approved (reindeer-santa-sleigh-art-preview-2026-11-30.html),
+   scaled 0.6 to fit the 560px game canvas. The sleigh + Santa ride the jump
+   (baseline = sleighFeet, which trails reindeer.feet with a heavy lag), with a
+   slight airborne tilt. Reins are drawn in game coordinates so they stay taut
+   between the sleigh front and the actual reindeer at every height. */
+function drawSleighArt(){
+  /* Preview coordinates: front of the sleigh at (0, 0), runner baseline y = 0.
+     Called inside the scaled/rotated group set up by drawSleigh. */
+  ctx.save();
+  // runners (gold, curled up at the front)
+  ctx.strokeStyle = '#ffd93b'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-150, 0);
+  ctx.quadraticCurveTo(-60, 10, 10, 0);
+  ctx.quadraticCurveTo(28, -2, 30, -14); // front curl
+  ctx.stroke();
+  // runner uprights
+  ctx.lineWidth = 4;
+  [[-130,-2],[-80,-2],[-30,-2],[8,-4]].forEach(function(p){
+    ctx.beginPath(); ctx.moveTo(p[0], 0); ctx.lineTo(p[0], p[1]-12); ctx.stroke();
+  });
+  // sleigh body — deep red with curled front
   ctx.fillStyle = '#c22f2f';
   ctx.beginPath();
-  ctx.moveTo(x, y - 6 + bob);
-  ctx.quadraticCurveTo(x + 4, y + 8 + bob, x + 22, y + 6 + bob);
-  ctx.lineTo(x + 62, y + 6 + bob);
-  ctx.quadraticCurveTo(x + 70, y + 4 + bob, x + 68, y - 10 + bob);
-  ctx.lineTo(x + 58, y - 10 + bob);
-  ctx.lineTo(x + 56, y - 2 + bob);
-  ctx.lineTo(x + 12, y - 2 + bob);
+  ctx.moveTo(-148, -14);
+  ctx.lineTo(26, -14);
+  ctx.quadraticCurveTo(34, -14, 34, -26);
+  ctx.lineTo(30, -52);
+  ctx.quadraticCurveTo(28, -60, 18, -58);
+  ctx.lineTo(-128, -58);
+  ctx.quadraticCurveTo(-148, -58, -148, -40);
   ctx.closePath(); ctx.fill();
+  // gold trim along the top edge + vertical slats
   ctx.fillStyle = '#ffd93b';
-  ctx.fillRect(x + 8, y - 2 + bob, 52, 2);
-  /* gift sack */
+  ctx.fillRect(-146, -58, 172, 5);
+  ctx.fillRect(-120, -52, 4, 34); ctx.fillRect(-70, -52, 4, 34); ctx.fillRect(-20, -52, 4, 34);
+  // jingle bells along the side
+  ctx.fillStyle = '#ffe27a';
+  [-100,-55,-10].forEach(function(bx){
+    ctx.beginPath(); ctx.arc(bx, -30, 5, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#b8860b';
+    ctx.beginPath(); ctx.arc(bx, -27, 1.4, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#ffe27a';
+  });
+  // gift sack + wrapped presents — PRESENTS-V2-2026-11-30: bigger, fuller,
+  // more festive (Holo: "Can we do better presents in the sleigh").
+  // --- gift sack (rear of the sleigh), fuller, with presents peeking out ---
+  ctx.fillStyle = '#a06a35';
+  ctx.beginPath(); ctx.ellipse(-122, -70, 26, 19, -0.15, 0, Math.PI*2); ctx.fill();
+  // shading at the bottom of the sack
+  ctx.fillStyle = '#7c4f22';
+  ctx.beginPath(); ctx.ellipse(-122, -60, 22, 8, -0.15, 0, Math.PI); ctx.fill();
+  // gathered neck + red tie with bow
   ctx.fillStyle = '#8a5a2b';
-  ctx.beginPath(); ctx.ellipse(x + 20, y - 12 + bob, 12, 9, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#ff3ec8';
-  ctx.fillRect(x + 30, y - 22 + bob, 12, 12);
+  ctx.beginPath(); ctx.ellipse(-122, -88, 16, 8, 0, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#d40000';
+  ctx.fillRect(-130, -90, 16, 5);
+  ctx.beginPath(); ctx.ellipse(-132, -93, 6, 4, -0.5, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-112, -93, 6, 4, 0.5, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(-122, -91, 3, 0, Math.PI*2); ctx.fill();
+  // candy cane peeking out of the sack
+  ctx.save(); ctx.translate(-140, -96); ctx.rotate(-0.25);
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(0, 10); ctx.lineTo(0, -8); ctx.stroke();
+  ctx.strokeStyle = '#e63b2e'; ctx.lineWidth = 2;
+  [-6, -1, 4].forEach(function(y){ ctx.beginPath(); ctx.moveTo(-2.5, y); ctx.lineTo(2.5, y+3); ctx.stroke(); });
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.arc(3, -8, 4, Math.PI, 0); ctx.stroke();
+  ctx.strokeStyle = '#e63b2e'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(3, -8, 4, Math.PI*1.1, Math.PI*1.7); ctx.stroke();
+  ctx.restore();
+  // tiny gold box peeking out of the sack
+  ctx.fillStyle = '#ffd93b'; ctx.fillRect(-122, -100, 10, 10);
+  ctx.fillStyle = '#d40000'; ctx.fillRect(-118, -100, 3, 10); ctx.fillRect(-122, -96, 10, 3);
+  // stitched seam across the sack
+  ctx.strokeStyle = '#5f3a17'; ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]);
+  ctx.beginPath(); ctx.moveTo(-144, -66); ctx.quadraticCurveTo(-122, -58, -100, -66); ctx.stroke();
+  ctx.setLineDash([]);
+  // --- present pile (rear, stacked above the sleigh rim) ---
+  // big red box, gold ribbon, white dots (base of the pile)
+  ctx.fillStyle = '#d40000'; ctx.fillRect(-112, -80, 22, 22);
+  ctx.fillStyle = 'rgba(255,255,255,.9)';
+  [[-106,-72],[-98,-66],[-104,-62]].forEach(function(p){ ctx.beginPath(); ctx.arc(p[0], p[1], 1.6, 0, Math.PI*2); ctx.fill(); });
+  ctx.fillStyle = '#ffd93b'; ctx.fillRect(-102, -80, 4, 22); ctx.fillRect(-112, -70, 22, 4);
+  // green box on top, slightly tilted, gold ribbon + bow
+  ctx.save(); ctx.translate(-98, -88); ctx.rotate(-0.08);
+  ctx.fillStyle = '#1e9e4a'; ctx.fillRect(-9, -8, 18, 16);
+  ctx.fillStyle = '#ffd93b'; ctx.fillRect(-2, -8, 4, 16);
   ctx.fillStyle = '#ffd93b';
-  ctx.fillRect(x + 35, y - 22 + bob, 3, 12);
-  /* Santa */
-  ctx.fillStyle = '#e63b2e';
-  ctx.beginPath(); ctx.ellipse(x + 48, y - 16 + bob, 11, 12, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#f2c79b';
-  ctx.beginPath(); ctx.arc(x + 50, y - 30 + bob, 8, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-4, -10, 4, 3, -0.5, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(3, -10, 4, 3, 0.5, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+  // gift tag hanging off the green box
+  ctx.strokeStyle = '#8a5a2b'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(-89, -92); ctx.lineTo(-83, -88); ctx.stroke();
+  ctx.fillStyle = '#fff'; ctx.fillRect(-83, -90, 8, 6);
+  ctx.fillStyle = '#d40000'; ctx.fillRect(-80, -88, 2, 2);
+  // tall purple box tucked beside Santa, gold ribbon + bow
+  ctx.fillStyle = '#7b2fbe'; ctx.fillRect(-86, -82, 12, 24);
+  ctx.fillStyle = '#ffd93b'; ctx.fillRect(-81, -82, 3, 24); ctx.fillRect(-86, -71, 12, 3);
+  ctx.fillStyle = '#ffd93b';
+  ctx.beginPath(); ctx.ellipse(-82, -85, 4, 3, -0.5, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-77, -85, 4, 3, 0.5, 0, Math.PI*2); ctx.fill();
+  // --- front presents (right of Santa) ---
+  // blue box, white ribbon + bow
+  ctx.fillStyle = '#2f6fd6'; ctx.fillRect(-8, -78, 20, 20);
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, -78, 4, 20); ctx.fillRect(-8, -69, 20, 4);
   ctx.fillStyle = '#fff';
-  ctx.beginPath(); ctx.arc(x + 50, y - 24 + bob, 7, 0, Math.PI); ctx.fill(); /* beard */
+  ctx.beginPath(); ctx.ellipse(0, -81, 5, 3.5, -0.5, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(7, -81, 5, 3.5, 0.5, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(3.5, -79, 2.5, 0, Math.PI*2); ctx.fill();
+  // rolled gift (tube) lying at the front of the sleigh
+  ctx.fillStyle = '#ff8c1a';
+  ctx.beginPath(); ctx.ellipse(20, -62, 9, 5, 0, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#d40000'; ctx.fillRect(17, -67, 3, 10); ctx.fillRect(22, -67, 3, 10);
+  ctx.restore();
+}
+function drawSantaArt(waving, t){
+  /* Preview coordinates, Santa centre at (-60, -58) in the sleigh group —
+     60 left of the sleigh front, 58 above the runner baseline. */
+  ctx.save();
+  ctx.translate(-60, -58);
+  // boots
+  ctx.fillStyle = '#222';
+  ctx.beginPath(); ctx.ellipse(-14, 6, 12, 7, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(12, 6, 12, 7, 0, 0, Math.PI*2); ctx.fill();
+  // coat — fuller, with white fur trim
   ctx.fillStyle = '#e63b2e';
-  ctx.beginPath(); ctx.arc(x + 50, y - 35 + bob, 8, Math.PI, 0); ctx.fill(); /* hat */
-  ctx.fillStyle = '#fff';
-  ctx.beginPath(); ctx.arc(x + 58, y - 36 + bob, 3, 0, Math.PI * 2); ctx.fill(); /* pom */
-  /* Santa's waving arm */
-  ctx.strokeStyle = '#e63b2e'; ctx.lineWidth = 5; ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(x + 54, y - 20 + bob);
-  if (waving){
-    var wv = Math.sin(t * 10) * 6;
-    ctx.lineTo(x + 64, y - 34 + bob + wv);
-  } else {
-    ctx.lineTo(x + 60, y - 12 + bob);
-  }
+  ctx.moveTo(-26, 8);
+  ctx.quadraticCurveTo(-30, -34, -12, -38);
+  ctx.lineTo(14, -38);
+  ctx.quadraticCurveTo(30, -34, 26, 8);
+  ctx.closePath(); ctx.fill();
+  // white fur trim at hem + collar
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(-27, 0, 54, 8);
+  ctx.beginPath(); ctx.ellipse(0, -36, 22, 7, 0, 0, Math.PI*2); ctx.fill();
+  // belt + gold buckle
+  ctx.fillStyle = '#1c1c1c';
+  ctx.fillRect(-27, -16, 54, 9);
+  ctx.strokeStyle = '#ffd93b'; ctx.lineWidth = 3;
+  ctx.strokeRect(-7, -17, 14, 11);
+  // head
+  ctx.fillStyle = '#f2c79b';
+  ctx.beginPath(); ctx.arc(2, -56, 15, 0, Math.PI*2); ctx.fill();
+  // rosy cheeks
+  ctx.fillStyle = 'rgba(230,80,70,.75)';
+  ctx.beginPath(); ctx.arc(-7, -52, 4.5, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(11, -52, 4.5, 0, Math.PI*2); ctx.fill();
+  // eyes + smile
+  ctx.fillStyle = '#222';
+  ctx.beginPath(); ctx.arc(-3, -58, 2, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(8, -58, 2, 0, Math.PI*2); ctx.fill();
+  ctx.strokeStyle = '#8a4a2b'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(2, -48, 5, 0.15*Math.PI, 0.85*Math.PI); ctx.stroke();
+  // full beard + moustache
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.moveTo(-13, -56);
+  ctx.quadraticCurveTo(-14, -34, 2, -30);
+  ctx.quadraticCurveTo(18, -34, 17, -56);
+  ctx.quadraticCurveTo(10, -46, 2, -47);
+  ctx.quadraticCurveTo(-6, -46, -13, -56);
+  ctx.closePath(); ctx.fill();
+  // hat — red with white brim + pom
+  ctx.fillStyle = '#e63b2e';
+  ctx.beginPath();
+  ctx.moveTo(-13, -64);
+  ctx.quadraticCurveTo(-10, -84, 8, -82);
+  ctx.quadraticCurveTo(20, -80, 16, -66);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(-14, -68, 32, 7);
+  ctx.beginPath(); ctx.arc(17, -80, 5, 0, Math.PI*2); ctx.fill();
+  // waving arm (raised, white cuff)
+  ctx.strokeStyle = '#e63b2e'; ctx.lineWidth = 9; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(24, -30);
+  if (waving){ var wv = Math.sin(t*10)*5; ctx.lineTo(42, -58 + wv); }
+  else ctx.lineTo(38, -22);
   ctx.stroke();
-  /* reins to the reindeer */
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(waving?42:38, waving? -58+Math.sin(t*10)*5 : -22, 5, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+function drawSleigh(t){
+  if (!ctx) return;
+  var bob = Math.sin(t * 6) * 1.5;
+  var waving = waveT > 0;
+  var tilt = clamp(sleighVy * 0.00012, -0.10, 0.10); /* nose-up while rising, nose-down while falling */
+  var frontX = reindeer.x - 30; /* sleigh front, just behind the reindeer */
+  var S = 0.6; /* preview art is 184px wide — scaled to fit the 560px game canvas */
+  ctx.save();
+  ctx.translate(frontX, sleighFeet + bob);
+  ctx.rotate(tilt);
+  ctx.scale(S, S);
+  drawSleighArt();
+  drawSantaArt(waving, t);
+  ctx.restore();
+  /* reins to the reindeer — game coordinates, taut at every height */
   ctx.strokeStyle = '#5a3d1e'; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(x + 66, y - 8 + bob); ctx.lineTo(reindeer.x - 2, reindeer.feet - 30); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(frontX + 18, sleighFeet - 24 + bob); ctx.lineTo(reindeer.x - 2, reindeer.feet - 30); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(frontX + 18, sleighFeet - 18 + bob); ctx.lineTo(reindeer.x - 2, reindeer.feet - 22); ctx.stroke();
 }
 function drawObstacle(o){
   if (!ctx) return;
@@ -1283,6 +1448,7 @@ window.__rd = {
   get best(){ return best; },
   get bestDist(){ return bestDist; },
   get reindeer(){ return { x: reindeer.x, feet: reindeer.feet, jumping: reindeer.jumping }; },
+  get sleigh(){ return { feet: sleighFeet, vy: sleighVy }; }, /* SANTA-SLEIGH-FIX-2026-11-30 */
   get rudolfLoaded(){ return !!spr(RUDOLF[0]); },
   get bgLoaded(){ return !!spr(BG_IMG); },
   get tileLoaded(){ return !!spr(GROUND_TILE); },
