@@ -2270,15 +2270,35 @@ window.addEventListener("resize", function(){ if(tourIdx>=0) showTourStep(tourId
   var bsMatchList = {};                // mid -> match cache (test hook / leave)
   var bsPollMs = 4000;
   var LS_MATCH = "bs_friend_match";    // localStorage: current match id
-  var LS_AUTH = "holos-firebase-auth"; // localStorage: {user:{uid,displayName?,username?},token?}
+  var LS_AUTH = "holos-firebase-auth"; // localStorage: hub flat record {idToken, refreshToken, uid, email, exp, sessionCreatedAt}
   var FB_API_KEY = "AIzaSyB14R-XM3k7Nab5kgizi3joOK_pI-uK9Ak"; // Firebase web key (public, identifies the project — same value as Pool/hub)
   var FB_RTDB = "https://holos-arcade-default-rtdb.firebaseio.com";
   var LS_FRIEND = "bs_duel_friend";    // localStorage: last opponent {uid,name} (restore)
 
   function isFriend(){ return !!bsFriend; }
-  function bsUid(){ try{ var a = JSON.parse(localStorage.getItem(LS_AUTH) || "null"); return a && a.user ? (a.user.uid || a.user.localId || null) : null; }catch(e){ return null; } }
+  function bsUid(){ var a = bsAuth(); return a ? a.uid : null; }
   function bsMyName(){
-    try{ var a = JSON.parse(localStorage.getItem(LS_AUTH) || "null"); if(a && a.user) return a.user.username || a.user.displayName || a.user.email || "A player"; }catch(e){}
+    try{
+      var a = JSON.parse(localStorage.getItem(LS_AUTH) || "null");
+      if(a && a.user) return a.user.username || a.user.displayName || a.user.email || "A player";
+      if(a){
+        /* Code Name first: the hub caches this device's accounts in
+           holos-arcade-accounts (keyed by lowercase Code Name, each
+           with uid + email) — match by uid, else by email — so a duel
+           invite carries the Code Name, never the email address. */
+        try{
+          var accs = JSON.parse(localStorage.getItem("holos-arcade-accounts") || "null");
+          if(accs){
+            var em = String(a.email || "").trim().toLowerCase();
+            for(var k in accs){
+              var ac = accs[k];
+              if(ac && ((a.uid && ac.uid === a.uid) || (em && String(ac.email || "").trim().toLowerCase() === em)) && ac.name) return ac.name;
+            }
+          }
+        }catch(e){}
+        return a.email || "A player";
+      }
+    }catch(e){}
     return "A player";
   }
   function bsOppUid(m){
@@ -2313,20 +2333,27 @@ window.addEventListener("resize", function(){ if(tourIdx>=0) showTourStep(tourId
   }
 
   /* ---- auth + API (BS-1, copy Pool pfAuth/pfApi) ---- */
+  /* BATTLESHIP-AUTH-FIX-2026-11-30: bsAuth/bsFreshToken now read the hub's
+     flat auth record {idToken, refreshToken, uid, exp} (Pool pfAuth /
+     pfFreshToken pattern, same as Bowling's BOWLING-DUEL-FIX-2026-11-28).
+     The old SDK shape {user:{uid}, token} never exists in the hub record,
+     so bsUid() was null on every call and every bsApi() returned null —
+     Battleship duels could never create, open, or accept a match. */
   function bsAuth(){
-    try{ return JSON.parse(localStorage.getItem(LS_AUTH) || "null"); }catch(e){ return null; }
+    try{ var a = JSON.parse(localStorage.getItem(LS_AUTH) || "null"); if(a && a.idToken && a.uid) return a; }catch(e){}
+    return null;
   }
   function bsFreshToken(){
-    var a = bsAuth(); if(!a || !a.token) return Promise.resolve(null);
+    var a = bsAuth(); if(!a) return Promise.resolve(null);
     /* fresh token: return it without a refresh round-trip (Pool pfFreshToken). */
-    if(a.expiresAt && a.expiresAt > Date.now() + 60 * 1000) return Promise.resolve(a.token);
-    if(!a.refreshToken) return Promise.resolve(a.token);
+    if(a.exp && a.exp > Date.now() + 60 * 1000) return Promise.resolve(a.idToken);
+    if(!a.refreshToken) return Promise.resolve(null);
     return fetch("https://securetoken.googleapis.com/v1/token?key=" + FB_API_KEY, {
       method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: "grant_type=refresh_token&refresh_token=" + encodeURIComponent(a.refreshToken)
-    }).then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
+    }).then(function(r){ return r.json(); }).then(function(d){
       if(!d || !d.id_token) return null;
-      try{ a.token = d.id_token; a.refreshToken = d.refresh_token || a.refreshToken; a.expiresAt = Date.now() + (parseInt(d.expires_in, 10) || 3600) * 1000; localStorage.setItem(LS_AUTH, JSON.stringify(a)); }catch(e){}
+      try{ a.idToken = d.id_token; a.refreshToken = d.refresh_token || a.refreshToken; a.exp = Date.now() + (parseInt(d.expires_in, 10) || 3600) * 1000; localStorage.setItem(LS_AUTH, JSON.stringify(a)); }catch(e){}
       return d.id_token;
     }).catch(function(){ return null; });
   }
@@ -2699,7 +2726,9 @@ window.addEventListener("resize", function(){ if(tourIdx>=0) showTourStep(tourId
   }
   function bsStartBattleFromOverlay(){
     if(!allPlaced(G.player)){ bsToast("Place all five ships first."); return; }
-    if(!bsContext) return;
+    /* Auth-fix: the silent return was the dead Start button — say why
+       instead of doing nothing. */
+    if(!bsContext){ bsToast("⚠️ No duel loaded — the challenge didn't come through. Re-open it from Rooms."); return; }
     if(bsContext.kind === "challenge" || bsContext.kind === "rematch"){
       bsChallenge(bsContext.uid, bsContext.name, bsContext.firstUid || null, bsContext.opts || null);
     } else if(bsContext.kind === "accept"){
