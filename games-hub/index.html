@@ -1838,6 +1838,13 @@ input.field-invalid{border-color:#ff3ec8!important;box-shadow:0 0 0 3px rgba(255
 .login-terms.field-invalid{outline:2px solid rgba(255,62,200,.65);outline-offset:4px;border-radius:8px}
 .field-msg{margin:6px 0 0;font-size:13.5px;font-weight:700;line-height:1.4;color:#b91c1c}
 #loginView .field-msg{color:#ffb3e2}
+/* CODENAME-REQUIRED-2026-12-01: live uniqueness line under the Code Name
+   field — same spot as the field error, green when the name is free,
+   pink when taken, quiet while checking. Empty when unreadable. */
+.codename-status{margin:6px 0 0;font-size:13.5px;font-weight:700;line-height:1.4;min-height:18px}
+.codename-status.ok{color:#7be495}
+.codename-status.taken,.codename-status.invalid{color:#ffb3e2}
+.codename-status.checking{color:#cfc8f5}
 @keyframes fieldNudge{0%,100%{transform:translateX(0)}25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
 .login-field.field-invalid input,.field.field-invalid input{animation:fieldNudge .25s ease 2}
 @media (prefers-reduced-motion: reduce){.login-field.field-invalid input,.field.field-invalid input{animation:none!important}}
@@ -3135,6 +3142,10 @@ setTimeout(function(){
 .code-name-card .login-field input:focus{outline:none;border-color:#ff2d95;box-shadow:0 0 0 3px rgba(255,45,149,.25)}
 .code-name-card .login-field.field-invalid input,.code-name-card .login-field input.field-invalid{border-color:#ff2d95;box-shadow:0 0 0 3px rgba(255,45,149,.35)}
 .code-name-card .field-msg{color:#ff8ac2;font-size:13px;min-height:18px;margin:2px 0 10px}
+/* CODENAME-REQUIRED-2026-12-01: the prompt reuses .field-msg as its live
+   status line — green when the name is free, quiet while checking. */
+.code-name-card .field-msg.ok{color:#7be495}
+.code-name-card .field-msg.checking{color:#cfc8f5}
 .code-name-card .cn-err{color:#ff8ac2;font-size:13px;min-height:18px;margin:0 0 10px}
 .code-name-card .cn-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:4px}
 .code-name-card .cn-actions .btn{flex:1 1 auto}
@@ -18451,6 +18462,126 @@ function createAccount(name, email, password, confirmPassword, inviteCode, terms
 }
 
 /* ============================================================
+   === CODENAME-REQUIRED-2026-12-01 (Holo 2026-12-02 03:55 "Yes":
+   Code Name mandatory at registration) ===
+   Live Code Name uniqueness — the check the register form runs AS
+   THE TESTER TYPES (debounced, via holoBindCodeNameLiveCheck) and
+   AGAIN AT SUBMIT (both register submit handlers), before any
+   Firebase account is created. Layers, in order:
+     1. this device's own accounts (getAccounts) — instant, no
+        network; the caller's own record (same uid/email) is exempt,
+        so re-typing your own name is never "taken";
+     2. window.betaCheckUsername — the cloud /usernames index, once
+        authed (the sign-in prompt + change-name paths answer here);
+     3. an unauthenticated per-name GET of /usernames/<name>.json —
+        this only answers when the RTDB rules allow the per-name
+        read. The live rules deny it today (401, verified 2026-12-02),
+        so this layer fails open; a 401/403 is remembered for the
+        session so typing does not repeat the denied request.
+   A verdict is only ever 'taken' or 'available' on a DEFINITIVE
+   cloud answer. Anything unreadable is 'blocked' and every caller
+   fails open on it — the post-sign-up taken check in createAccount
+   and the sign-in prompt stay the backstop, so a duplicate can
+   never be claimed. Nothing here writes anything. A slow check
+   times out to 'blocked' after 6s rather than hanging the form.
+   ============================================================ */
+var CODENAME_LIVE_TIMEOUT_MS = 6000;
+var _codenameDirectDenied = false;
+function holoCheckCodeNameLive(name, opts){
+  opts = opts || {};
+  var clean = String(name || '').trim();
+  var key = clean.toLowerCase();
+  function done(status, extra){ var r = { status:status }; if(extra){ for(var k in extra) r[k] = extra[k]; } return Promise.resolve(r); }
+  function ownVal(v){ return (typeof v === 'function') ? v() : v; }
+  if(!clean) return done('invalid', { error:'Pop your username in first, agent.' });
+  if(typeof window.holoValidateCodeName === 'function'){
+    var v = window.holoValidateCodeName(clean);
+    if(v && !v.ok) return done('invalid', { error:v.error || "That Code Name doesn't work — try another one." });
+  }
+  /* Layer 1: this device. An own-record hit falls through to the
+     cloud layers (register-taken re-types its own local key). */
+  try {
+    if(typeof getAccounts === 'function'){
+      var all = getAccounts() || {};
+      var hit = all[key];
+      if(hit){
+        var ownUid = String(ownVal(opts.ownUid) || ''), ownEmail = String(ownVal(opts.ownEmail) || '').trim().toLowerCase();
+        var hitUid = String(hit.uid || ''), hitEmail = String(hit.email || '').trim().toLowerCase();
+        var isOwn = (ownUid && hitUid && ownUid === hitUid) || (ownEmail && hitEmail && ownEmail === hitEmail);
+        if(!isOwn) return done('taken', { local:true });
+      }
+    }
+  } catch(e){}
+  var rtdb = 'https://holos-arcade-default-rtdb.firebaseio.com';
+  function cloudGet(){
+    var viaBeta = (typeof window.betaCheckUsername === 'function')
+      ? Promise.resolve().then(function(){ return window.betaCheckUsername(clean); }).catch(function(){ return { status:'blocked' }; })
+      : Promise.resolve({ status:'blocked' });
+    return viaBeta.then(function(chk){
+      if(chk && chk.status === 'taken') return { status:'taken' };
+      if(chk && chk.status === 'available') return { status:'available', own:!!chk.own };
+      if(_codenameDirectDenied || typeof fetch !== 'function') return { status:'blocked' };
+      return fetch(rtdb + '/usernames/' + encodeURIComponent(key) + '.json', { method:'GET' }).then(function(r){
+        if(!r.ok){ if(r.status === 401 || r.status === 403) _codenameDirectDenied = true; return { status:'blocked' }; }
+        return r.json().then(function(val){
+          if(val === null || val === undefined) return { status:'available' };
+          var ou = String(ownVal(opts.ownUid) || '');
+          if(ou && String(val) === ou) return { status:'available', own:true };
+          return { status:'taken' };
+        }).catch(function(){ return { status:'blocked' }; });
+      }).catch(function(){ return { status:'blocked' }; });
+    });
+  }
+  var timeout = new Promise(function(resolve){ setTimeout(function(){ resolve({ status:'blocked', timedOut:true }); }, CODENAME_LIVE_TIMEOUT_MS); });
+  return Promise.race([cloudGet().catch(function(){ return { status:'blocked' }; }), timeout]);
+}
+function holoBindCodeNameLiveCheck(input, opts){
+  opts = opts || {};
+  if(!input || input._holoLiveBound) return;
+  input._holoLiveBound = true;
+  var statusEl = null;
+  if(opts.statusEl){ statusEl = (typeof opts.statusEl === 'string') ? document.getElementById(opts.statusEl) : opts.statusEl; }
+  var seq = 0, timer = null;
+  function setStatus(status, text){
+    try { input.dataset.codenameStatus = status || ''; } catch(e){}
+    try { input.dataset.codenameChecked = (status && status !== '') ? String(input.value || '').trim().toLowerCase() : ''; } catch(e){}
+    if(statusEl){
+      statusEl.textContent = text || '';
+      if(statusEl.classList){
+        ['ok','taken','checking','invalid'].forEach(function(c){ statusEl.classList.remove(c); });
+        if(status === 'available') statusEl.classList.add('ok');
+        else if(status === 'taken' || status === 'invalid' || status === 'checking') statusEl.classList.add(status);
+      }
+    }
+    if(typeof opts.onStatus === 'function'){ try { opts.onStatus(status, text); } catch(e){} }
+  }
+  function runCheck(){
+    var val = String(input.value || '').trim();
+    if(!val){ setStatus('', ''); return; }
+    if(typeof window.holoValidateCodeName === 'function'){
+      var vv = window.holoValidateCodeName(val);
+      if(vv && !vv.ok){ setStatus('invalid', vv.error || "That Code Name doesn't work — try another one."); return; }
+    }
+    var mySeq = ++seq;
+    setStatus('checking', 'Checking…');
+    holoCheckCodeNameLive(val, { ownUid:opts.ownUid, ownEmail:opts.ownEmail }).then(function(r){
+      if(mySeq !== seq) return;
+      if(!r) return;
+      if(r.status === 'taken') setStatus('taken', "That name's taken, try another one.");
+      else if(r.status === 'available') setStatus('available', '✓ That Code Name is free.');
+      else setStatus('blocked', '');
+    }).catch(function(){ if(mySeq === seq) setStatus('blocked', ''); });
+  }
+  input.addEventListener('input', function(){
+    if(timer) clearTimeout(timer);
+    timer = setTimeout(runCheck, 350);
+  });
+  if(String(input.value || '').trim()) timer = setTimeout(runCheck, 350);
+}
+window.holoCheckCodeNameLive = holoCheckCodeNameLive;
+window.holoBindCodeNameLiveCheck = holoBindCodeNameLiveCheck;
+
+/* ============================================================
    === ACCOUNT STORAGE (interim local) ===
    Per-tester progress, saved as they go — there is no Save
    button anywhere; every play, review and tested-status change
@@ -19580,7 +19711,7 @@ function renderTesterAuth(){
     createPane.id = 'createPane';
     createPane.innerHTML =
       '<form id="createForm" method="post" action="#" novalidate>' +
-      '<div class="login-field"><label for="createName">Code Name</label><input id="createName" name="username" type="text" autocomplete="username" placeholder="e.g. Sam" required aria-required="true" /></div>' +
+      '<div class="login-field"><label for="createName">Code Name <span style="font-weight:800;color:var(--gold)">(required)</span></label><input id="createName" name="username" type="text" autocomplete="username" placeholder="e.g. Sam" required aria-required="true" /><p class="codename-status" id="createNameStatus" aria-live="polite"></p></div>' +
       '<div class="login-field"><label for="createEmail">Your email</label><input id="createEmail" name="email" type="email" autocomplete="email" placeholder="you@example.com" /><p class="login-helper">We send a verification link to this email. Tap it to verify your account.</p></div>' +
       '<div class="login-field"><label for="createDob">Date of birth <span style="font-weight:800;color:var(--gold)">(required)</span></label>' + (window.holoDobFieldHTML ? window.holoDobFieldHTML('createDob') : '<input id="createDob" name="bday" type="date" autocomplete="bday" />') + '<p class="login-helper">Type it as DD/MM/YYYY, or pick the year, month and day from the dropdowns below. We use this to hide 18+ party games until your 18th birthday. We never show it to anyone else.</p></div>' +
       '<div class="login-field"><label for="createPw">Choose a password</label><input id="createPw" name="password" type="password" autocomplete="new-password" placeholder="At least 6 characters" /></div>' +
@@ -19597,6 +19728,11 @@ function renderTesterAuth(){
     createPane.insertBefore(banner, createPane.firstChild);
     mount.appendChild(createPane);
     if(window.holoBindDobField) window.holoBindDobField('createDob');
+    /* CODENAME-REQUIRED-2026-12-01: live uniqueness as they type. */
+    if(typeof window.holoBindCodeNameLiveCheck === 'function'){
+      var cnInput = document.getElementById('createName');
+      if(cnInput) window.holoBindCodeNameLiveCheck(cnInput, { statusEl:'createNameStatus' });
+    }
     /* Registration success panel — hidden until an account is
        created, then it replaces the create form and its
        "Go to login" button redirects to the login page
@@ -19709,31 +19845,62 @@ function renderTesterAuth(){
       /* PUBLIC-PREVIEW-2026-11-26: in the live-view preview, registration needs no invite code (as at go-live). Everywhere else the code stays required. */
       if(!String(inv || '').trim() && window.holoPublicPreview !== 'live'){ markFieldInvalid(invEl, '⚠️ This field needs filling in, agent!'); fail('Your invite code is required, agent. It comes with your invite link. No code? Ask Holo for one.'); backToRegA(); if(invEl) invEl.focus(); return; }
       if(!trm){ markFieldInvalid(trmEl, '⚠️ Tick this box first, agent!'); fail('Please tick the box to agree to the Terms & Policies first.'); return; }
-      createAccount(nm, em, pw, pw2, inv, trm, false, dob, false).then(function(res){
-        if(res.taken){
-          /* CODENAME-REQUIRED-2026-11-25: the name is taken by an
-             account on another device — the account itself is
-             created, only the Code Name needs changing. Pick another
-             here (same look as the register form's Code Name field),
-             or carry on and pick one at sign-in (the sign-in prompt
-             catches a taken name too). */
-          if(err) err.hidden = true;
+      /* CODENAME-REQUIRED-2026-12-01: live uniqueness re-checked at submit —
+         a duplicate is rejected HERE, before any Firebase account is created.
+         'blocked' (the index could not be read — no session yet, or the live
+         rules deny the pre-auth read) fails open: registration proceeds and
+         createAccount's post-sign-up taken check stays the backstop. The
+         submit button stays disabled while the check runs, so the form
+         cannot double-submit. */
+      var createSubmitBtn = document.getElementById('createSubmit');
+      if(createSubmitBtn) createSubmitBtn.disabled = true;
+      var doCreate = function(){
+        createAccount(nm, em, pw, pw2, inv, trm, false, dob, false).then(function(res){
+          if(res.taken){
+            /* CODENAME-REQUIRED-2026-11-25: the name is taken by an
+               account on another device — the account itself is
+               created, only the Code Name needs changing. Pick another
+               here (same look as the register form's Code Name field),
+               or carry on and pick one at sign-in (the sign-in prompt
+               catches a taken name too). */
+            if(err) err.hidden = true;
+            clearAllFieldMarks(cForm);
+            cForm.reset();
+            if(typeof window.holoShowCodeNamePrompt === 'function'){
+              window.holoShowCodeNamePrompt({ mode:'register-taken', email:res.email, uid:res.uid, oldName:res.username, rec:{ uid:res.uid, email:res.email, password:pw, name:res.username, code:(res.account && res.account.code) || '', inviteCode:inv }, onSaved:function(newName){ showRegisterSuccess(newName, res.email); }, onLater:function(){ showRegisterSuccess(res.username, res.email); } });
+            } else { showRegisterSuccess(nm, em); }
+            return;
+          }
+          if(res.ok){
+            if(err) err.hidden = true;
+            clearAllFieldMarks(cForm);
+            var newName = nm;
+            cForm.reset();
+            showRegisterSuccess(newName, em);
+            return;
+          }
+          fail(res.error);
+        });
+      };
+      var liveCheck = (typeof window.holoCheckCodeNameLive === 'function')
+        ? window.holoCheckCodeNameLive(nm)
+        : Promise.resolve({ status:'blocked' });
+      liveCheck.then(function(live){
+        if(createSubmitBtn) createSubmitBtn.disabled = false;
+        if(live && live.status === 'taken'){
           clearAllFieldMarks(cForm);
-          cForm.reset();
-          if(typeof window.holoShowCodeNamePrompt === 'function'){
-            window.holoShowCodeNamePrompt({ mode:'register-taken', email:res.email, uid:res.uid, oldName:res.username, rec:{ uid:res.uid, email:res.email, password:pw, name:res.username, code:(res.account && res.account.code) || '', inviteCode:inv }, onSaved:function(newName){ showRegisterSuccess(newName, res.email); }, onLater:function(){ showRegisterSuccess(res.username, res.email); } });
-          } else { showRegisterSuccess(nm, em); }
+          var nameStatus = document.getElementById('createNameStatus');
+          if(nameStatus){ nameStatus.textContent = ''; nameStatus.className = 'codename-status'; }
+          markFieldInvalid(nameEl, '⚠️ That name\'s taken, try another one.');
+          fail('That name\'s taken, try another one, agent.');
+          backToRegA();
+          if(nameEl) nameEl.focus();
           return;
         }
-        if(res.ok){
-          if(err) err.hidden = true;
-          clearAllFieldMarks(cForm);
-          var newName = nm;
-          cForm.reset();
-          showRegisterSuccess(newName, em);
-          return;
-        }
-        fail(res.error);
+        doCreate();
+      }).catch(function(){
+        if(createSubmitBtn) createSubmitBtn.disabled = false;
+        doCreate();
       });
     });
     var invInput = document.getElementById('createInvite');
@@ -19796,7 +19963,7 @@ function renderTesterAuth(){
     createPane.hidden = true;
     createPane.innerHTML =
       '<form id="createFormOwner" method="post" action="#" novalidate>' +
-      '<div class="login-field"><label for="createNameOwner">Code Name</label><input id="createNameOwner" name="username" type="text" autocomplete="username" placeholder="e.g. Sam" required aria-required="true" /></div>' +
+      '<div class="login-field"><label for="createNameOwner">Code Name <span style="font-weight:800;color:var(--gold)">(required)</span></label><input id="createNameOwner" name="username" type="text" autocomplete="username" placeholder="e.g. Sam" required aria-required="true" /><p class="codename-status" id="createNameStatusOwner" aria-live="polite"></p></div>' +
       '<div class="login-field"><label for="createEmailOwner">Your email</label><input id="createEmailOwner" name="email" type="email" autocomplete="email" placeholder="you@example.com" /><p class="login-helper">We send a verification link to this email. Tap it to verify your account.</p></div>' +
       '<div class="login-field"><label for="createDobOwner">Date of birth <span style="font-weight:800;color:var(--gold)">(required)</span></label>' + (window.holoDobFieldHTML ? window.holoDobFieldHTML('createDobOwner') : '<input id="createDobOwner" name="bday" type="date" autocomplete="bday" />') + '<p class="login-helper">Type it as DD/MM/YYYY, or pick the year, month and day from the dropdowns below. We use this to hide 18+ party games until your 18th birthday. We never show it to anyone else.</p></div>' +
       '<div class="login-field"><label for="createPwOwner">Choose a password</label><input id="createPwOwner" name="password" type="password" autocomplete="new-password" placeholder="At least 6 characters" /></div>' +
@@ -19810,6 +19977,11 @@ function renderTesterAuth(){
       '<p style="text-align:center;margin:10px 0 0"><button type="button" class="btn btn-light login-faq-btn" id="showSignInBtnOwner">Already a player? Press start</button></p>';
     mount.appendChild(createPane);
     if(window.holoBindDobField) window.holoBindDobField('createDobOwner');
+    /* CODENAME-REQUIRED-2026-12-01: live uniqueness as they type. */
+    if(typeof window.holoBindCodeNameLiveCheck === 'function'){
+      var cnInputOwner = document.getElementById('createNameOwner');
+      if(cnInputOwner) window.holoBindCodeNameLiveCheck(cnInputOwner, { statusEl:'createNameStatusOwner' });
+    }
     /* Registration success panel — same as the invite flow:
        hidden until an account is created, then its
        "Go to login" button redirects to the login page
@@ -20297,31 +20469,61 @@ function renderTesterAuth(){
       /* PUBLIC-PREVIEW-2026-11-26: in the live-view preview, registration needs no invite code (as at go-live). Everywhere else the code stays required. */
       if(!String(inv || '').trim() && window.holoPublicPreview !== 'live'){ markFieldInvalid(invEl, '⚠️ This field needs filling in, agent!'); fail('Your invite code is required, agent. It comes with your invite link. No code? Ask Holo for one.'); if(invEl) invEl.focus(); return; }
       if(!trm){ markFieldInvalid(trmEl, '⚠️ Tick this box first, agent!'); fail('Please tick the box to agree to the Terms & Policies first.'); return; }
-      createAccount(nm, em, pw, pw2, inv, trm, false, dob, false).then(function(res){
-        if(res.taken){
-          /* CODENAME-REQUIRED-2026-11-25: the name is taken by an
-             account on another device — the account itself is
-             created, only the Code Name needs changing. Pick another
-             here (same look as the register form's Code Name field),
-             or carry on and pick one at sign-in (the sign-in prompt
-             catches a taken name too). */
-          if(err) err.hidden = true;
+      /* CODENAME-REQUIRED-2026-12-01: live uniqueness re-checked at submit —
+         a duplicate is rejected HERE, before any Firebase account is created.
+         'blocked' (the index could not be read — no session yet, or the live
+         rules deny the pre-auth read) fails open: registration proceeds and
+         createAccount's post-sign-up taken check stays the backstop. The
+         submit button stays disabled while the check runs, so the form
+         cannot double-submit. */
+      var createSubmitBtnOwner = document.getElementById('createSubmitOwner');
+      if(createSubmitBtnOwner) createSubmitBtnOwner.disabled = true;
+      var doCreate = function(){
+        createAccount(nm, em, pw, pw2, inv, trm, false, dob, false).then(function(res){
+          if(res.taken){
+            /* CODENAME-REQUIRED-2026-11-25: the name is taken by an
+               account on another device — the account itself is
+               created, only the Code Name needs changing. Pick another
+               here (same look as the register form's Code Name field),
+               or carry on and pick one at sign-in (the sign-in prompt
+               catches a taken name too). */
+            if(err) err.hidden = true;
+            clearAllFieldMarks(cForm);
+            cForm.reset();
+            if(typeof window.holoShowCodeNamePrompt === 'function'){
+              window.holoShowCodeNamePrompt({ mode:'register-taken', email:res.email, uid:res.uid, oldName:res.username, rec:{ uid:res.uid, email:res.email, password:pw, name:res.username, code:(res.account && res.account.code) || '', inviteCode:inv }, onSaved:function(newName){ showRegisterSuccess(newName, res.email); }, onLater:function(){ showRegisterSuccess(res.username, res.email); } });
+            } else { showRegisterSuccess(nm, em); }
+            return;
+          }
+          if(res.ok){
+            if(err) err.hidden = true;
+            clearAllFieldMarks(cForm);
+            var newName = nm;
+            cForm.reset();
+            showRegisterSuccess(newName, em);
+            return;
+          }
+          fail(res.error);
+        });
+      };
+      var liveCheck = (typeof window.holoCheckCodeNameLive === 'function')
+        ? window.holoCheckCodeNameLive(nm)
+        : Promise.resolve({ status:'blocked' });
+      liveCheck.then(function(live){
+        if(createSubmitBtnOwner) createSubmitBtnOwner.disabled = false;
+        if(live && live.status === 'taken'){
           clearAllFieldMarks(cForm);
-          cForm.reset();
-          if(typeof window.holoShowCodeNamePrompt === 'function'){
-            window.holoShowCodeNamePrompt({ mode:'register-taken', email:res.email, uid:res.uid, oldName:res.username, rec:{ uid:res.uid, email:res.email, password:pw, name:res.username, code:(res.account && res.account.code) || '', inviteCode:inv }, onSaved:function(newName){ showRegisterSuccess(newName, res.email); }, onLater:function(){ showRegisterSuccess(res.username, res.email); } });
-          } else { showRegisterSuccess(nm, em); }
+          var nameStatus = document.getElementById('createNameStatusOwner');
+          if(nameStatus){ nameStatus.textContent = ''; nameStatus.className = 'codename-status'; }
+          markFieldInvalid(nameEl, '⚠️ That name\'s taken, try another one.');
+          fail('That name\'s taken, try another one, agent.');
+          if(nameEl) nameEl.focus();
           return;
         }
-        if(res.ok){
-          if(err) err.hidden = true;
-          clearAllFieldMarks(cForm);
-          var newName = nm;
-          cForm.reset();
-          showRegisterSuccess(newName, em);
-          return;
-        }
-        fail(res.error);
+        doCreate();
+      }).catch(function(){
+        if(createSubmitBtnOwner) createSubmitBtnOwner.disabled = false;
+        doCreate();
       });
     });
     if(inviteCode){
@@ -39775,6 +39977,12 @@ footer .fb-open small{display:none}
     if(e.key === 'Enter'){ e.preventDefault(); primary(); }
   });
   input.addEventListener('input', function(){ clearMark(); showErr(''); });
+  /* CODENAME-REQUIRED-2026-12-01: live uniqueness as they type — the
+     prompt runs on an authed session, so betaCheckUsername answers
+     here and the verdict is live. Same field, same status line. */
+  if(typeof window.holoBindCodeNameLiveCheck === 'function'){
+    window.holoBindCodeNameLiveCheck(input, { statusEl:fieldMsg, ownUid:function(){ return (state && state.uid) || ''; }, ownEmail:function(){ return (state && state.email) || ''; } });
+  }
   if(dobInput) dobInput.addEventListener('input', function(){ clearDobMark(); showErr(''); });
   if(dobInput) dobInput.addEventListener('keydown', function(e){
     if(e.key === 'Enter'){ e.preventDefault(); primary(); }
