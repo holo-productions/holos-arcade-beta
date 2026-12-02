@@ -10218,6 +10218,19 @@ setTimeout(function(){
        hidden for testers anyway (isHiddenGame + the CSS hard gate); this is the
        backstop for a typed #game/marble-run-3d link. */
     if(name === 'marble-run-3d' && !document.body.classList.contains('owner-signed-in')){ window.__holoHubStart = false; return; }
+    /* ADVENT-HARD-GATE-2026-12-02: the Advent doors are date-gated, but the games
+       themselves were not — a tester could open a future Advent game via its card,
+       search, Shuffle, Game of the Day, or a #game/<slug> deep link. Hard-gate the
+       games themselves: a non-owner may open an Advent game only once its release
+       morning has arrived in Regina time. Before that the open stops dead, no frame
+       loads, and the "Unlocks Dec N" message shows (via window.holoAdventGate, which
+       lives in the Advent block). Owner always allowed. Mirrors the Marble Run 3D
+       owner-only backstop directly above. */
+    try {
+      if (typeof window.holoAdventGate === 'function' && window.holoAdventGate(name)){
+        window.__holoHubStart = false; return;
+      }
+    } catch(e){}
     try { if(window.holoApplyXmasGame) window.holoApplyXmasGame(name); } catch(e){} /* Christmas-games styling — also applied on direct opens (deep link / duel) that skip the menu. */
     /* START-POPUP-FIX-2026-11-27 (Holo 11:38, repaired 2026-11-27): solo is always separate from rooms. The turn module hides the solo frame while a match is open (syncTttSolo), so a solo open that leaves the match view open loads the solo game invisibly behind the match board — the pop-up "hasn't completed" from her side. A solo open therefore closes the open match VIEW first (the match itself is untouched: it stays in the matches list and re-opens from "Your matches" / Rooms) — for ANY game, not only this one (SOLO-FIX-2026-11-29: the old same-game restriction left a cross-game room open while a solo game loaded invisibly behind it). REPAIR: the original comment claimed a match deep-link never passes through openGame — wrong. Every in-hub match open navigates by hash (#game/<slug>), and the hash funnels through openBySlug -> card click -> openGame, so the close above also fired on match opens and the room board never rendered (openMatch null, 0 cells). A match open is now exempt: each match-open flow stamps window.__spMatchOpenMid with the match id BEFORE navigating (holoTurn.open / openSoon, the #game/<slug>?match=<mid> hash watcher, handIntoMM, handIntoPool, the "Your turn" button, challenge/rematch creation, the match-view Open button). openGame consumes the flag on EVERY call — it exempts only when the flag names the match that is currently open for THIS game, and clears it either way, so a later solo tap is never misread as a match open (a flag whose match open never reached openGame for this game, e.g. handIntoPool where the turn module never holds the Pool match, dies here instead of lingering). holoTurn.open(null) and closePlayer clear it too, so a stale flag can never leak into a later solo open. closePlayer also closes the open room view (openMid) itself (SOLO-FIX-2026-11-29). */
     try {
@@ -27477,6 +27490,12 @@ function renderTesterAuth(){
   function openMenu(slug, btn){
     /* GATE-COMINGSOON-2026-11-23: signed-in users only — the Game Menu never opens for a signed-out visitor. Focus can escape the gate card by keyboard, and the menu sits above the gate overlay, so the menu itself is gated, not just Play. */
     try { if(typeof getTester !== 'function' || !getTester()){ var lv0 = document.getElementById('loginView'); if(lv0) lv0.hidden = false; document.body.classList.add('auth-locked'); document.body.style.overflow = 'hidden'; return; } } catch(e){}
+    /* ADVENT-HARD-GATE-2026-12-02: the start pop-up itself must never open for a locked
+       Advent game (e.g. a direct holoOpenGameMenu call when no card exists). The
+       interceptor covers taps; this covers every other menu open. */
+    try {
+      if (typeof window.holoAdventGate === 'function' && window.holoAdventGate(slug)) return;
+    } catch(e){}
     currentSlug = slug; currentBtn = btn || document.querySelector('[data-game="' + slug + '"]');
     try { if(window.holoApplyXmasGame) window.holoApplyXmasGame(slug); } catch(e){} /* Christmas-games styling (candy cane + rotating background) — applied at menu open. */
     gmModeChanged = false; /* POPUP-STD-PHASE1-2026-11-29 (S1): a fresh menu open means no pick has changed yet — a stale true from an earlier menu (e.g. a rematch send) must not reload this game's frame on START. */
@@ -27845,6 +27864,34 @@ function renderTesterAuth(){
      handlers). Programmatic starts (practice "Play for real",
      this menu's Start) set __holoDirectStart and pass through. */
   document.addEventListener('click', function(e){
+    /* ADVENT-HARD-GATE-2026-12-02: card taps never reach openGame — this interceptor
+       routes them straight to openMenu — so gate the taps here too. Covers real card
+       taps AND direct-start card clicks (deep links, START, Resume, practice): a locked
+       Advent game shows "Unlocks Dec N" and nothing opens. Clicks inside #gameMenu /
+       #player are excluded (their own handlers; openGame's gate still protects any
+       open from there). Both direct-start flags are cleared on block so no stale flag
+       leaks into a later tap. */
+    try {
+      if (typeof window.holoAdventGate === 'function'){
+        var __gt = e.target;
+        if (__gt && __gt.closest && !__gt.closest('#gameMenu') && !__gt.closest('#player')){
+          var __gb = __gt.closest('[data-game]');
+          if (!__gb){
+            var __gc = __gt.closest('.game-card');
+            if (__gc && !__gt.closest('button, a, input, select, textarea, label')) __gb = __gc.querySelector('[data-game]');
+          }
+          if (__gb){
+            var __gs = __gb.getAttribute('data-game');
+            if (__gs && window.holoAdventGate(__gs)){
+              window.__holoDirectStart = false; window.__holoDirectStartPassed = false;
+              e.preventDefault(); e.stopPropagation();
+              return;
+            }
+          }
+        }
+      }
+    } catch(e){}
+
     if(window.__holoDirectStart){ window.__holoDirectStart = false; window.__holoDirectStartPassed = true; return; } /* GAME-START-POPUP-2026-11-27: the menu consumes the flag here (as before — the play-count hooks above already saw it), but hands a "passed" flag to openGame so the gate knows this click is a direct start. openGame clears it. */
     var t = e.target;
     if(!t || !t.closest) return;
@@ -27982,6 +28029,12 @@ function renderTesterAuth(){
       if(window.holoShowView) window.holoShowView('daily', { skipHash:true, keepScroll:true });
       return false;
     }
+     /* ADVENT-HARD-GATE-2026-12-02: deep links are their own funnel — block a locked
+       Advent slug here, before the card click, so a blocked deep link logs no play,
+       awards no badge, and opens nothing (the gate shows "Unlocks Dec N"). */
+     try {
+       if (typeof window.holoAdventGate === 'function' && window.holoAdventGate(slug)) return false;
+     } catch(e){}
     var btn = document.querySelector('[data-game="' + slug + '"]');
     if(!btn){
       if(window.holoShowView) window.holoShowView('library');
@@ -42936,6 +42989,38 @@ html.december #adventPanel .advent-head h3{font-family:'Mountains of Christmas',
 (function(){
   var ADVENT_OWNER_UID = 'wQEvX4fiG6QSDMWaxx20JaQwRPP2';
   var ADVENT_DOORS = [{"d": 1, "name": "Krampus's Present Heist", "slug": "krampus-present-heist", "kind": "big", "live": true, "art": "data:image/png;base64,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"}, {"d": 2, "name": "Santa's Gift Drop", "slug": "santas-gift-drop", "kind": "new", "live": true, "art": null}, {"d": 3, "name": "Snowball Splatdown", "slug": "snowball-fight", "kind": "new", "live": true, "art": null}, {"d": 4, "name": "Reindeer Dash", "slug": "reindeer-dash", "kind": "new", "live": true, "art": null}, {"d": 5, "name": "Christmas Trivia", "slug": "christmas-trivia", "kind": "new", "live": true, "art": null}, {"d": 6, "name": "Decorate the Tree", "slug": "decorate-the-tree", "kind": "new", "live": false, "art": null}, {"d": 7, "name": "POV Sleigh Ride", "slug": "pov-sleigh-ride", "kind": "new", "live": false, "art": null}, {"d": 8, "name": "Present Wrap", "slug": "present-wrap", "kind": "new", "live": false, "art": null}, {"d": 9, "name": "Snowman Builder", "slug": "snowman-builder", "kind": "new", "live": false, "art": null}, {"d": 10, "name": "POV Snowball Fight", "slug": "pov-snowball-fight", "kind": "new", "live": false, "art": null}, {"d": 11, "name": "Chimney Drop", "slug": "chimney-drop", "kind": "new", "live": false, "art": null}, {"d": 12, "name": "Ice Skating", "slug": "ice-skating", "kind": "new", "live": false, "art": null}, {"d": 13, "name": "Santa's Rooftop Run", "slug": "santas-rooftop-run", "kind": "big", "live": false, "art": null}, {"d": 14, "name": "Gift Stack", "slug": "gift-stack", "kind": "new", "live": false, "art": null}, {"d": 15, "name": "Keep the Fire Lit", "slug": "keep-the-fire-lit", "kind": "big", "live": false, "art": null}, {"d": 16, "name": "Reindeer Flight School", "slug": "reindeer-flight-school", "kind": "new", "live": false, "art": null}, {"d": 17, "name": "Santa's 12 Levels", "slug": "santas-12-levels", "kind": "big", "live": false, "art": null}, {"d": 18, "name": "Stocking Stuffer", "slug": "stocking-stuffer", "kind": "new", "live": false, "art": null}, {"d": 19, "name": "Elf Workshop", "slug": "elf-workshop", "kind": "big", "live": false, "art": null}, {"d": 20, "name": "Tree Light Untangle", "slug": "tree-light-untangle", "kind": "new", "live": false, "art": null}, {"d": 21, "name": "Cookie Decorator", "slug": "cookie-decorator", "kind": "new", "live": false, "art": null}, {"d": 22, "name": "Elf Workshop Assembly Line", "slug": "elf-workshop-assembly-line", "kind": "new", "live": false, "art": null}, {"d": 23, "name": "Hot Cocoa Stand", "slug": "hot-cocoa-stand", "kind": "new", "live": false, "art": null}, {"d": 24, "name": "Gizmo's Christmas Adventure", "slug": "gizmos-christmas-adventure", "kind": "big", "live": false, "art": null}];
+
+  /* ADVENT-HARD-GATE-2026-12-02: the Advent doors are date-gated, but the games
+     themselves were not — openGame() had no Advent date check, so a tester could
+     open a future Advent game via its card, search, Shuffle, Game of the Day, or
+     a #game/<slug> deep link. Expose one global so every open funnel can hard-gate
+     the games themselves. Returns true (and shows the unlock message) when a non-owner
+     tries to open slug before its release morning in Regina time; false when the
+     open is allowed. Owner always allowed (owner-peek parity — all 24 doors).
+     Fail-open on any error: the gate must never brick a game. */
+  window.holoAdventGate = function(slug){
+    try {
+      var door = null;
+      for (var i = 0; i < ADVENT_DOORS.length; i++){
+        if (ADVENT_DOORS[i].slug === slug){ door = ADVENT_DOORS[i]; break; }
+      }
+      if (!door) return false; /* not an Advent game — open normally */
+      if (adventIsOwner()) return false; /* owner peek */
+      var t = adventReginaToday();
+      /* Release morning = Dec door.d, 2026, Regina time. Full-date compare so the
+         gate holds in November and releases in January and later. */
+      var rel = (2026 * 10000) + (12 * 100) + door.d;
+      var now = (t.y * 10000) + ((t.m + 1) * 100) + t.d;
+      if (now >= rel) return false; /* released — open normally */
+      var __msg = "Unlocks Dec " + door.d;
+      try { adventToast(__msg); } catch(e){}
+      /* Re-assert shortly after: the First-Mission badge toast shares #hubToast and
+         can overwrite this message in the same click chain on a fresh profile. The
+         re-assert lands after the chain settles and shows for its full 2.6 s. */
+      try { setTimeout(function(){ try { adventToast(__msg); } catch(e){} }, 400); } catch(e){}
+      return true; /* blocked */
+    } catch(e){ return false; }
+  };
 
   /* ---- door jingle (rev-2): "Jingle Bells" when a door opens ----
      Public-domain melody, synthesized with WebAudio — no audio file, no URL.
