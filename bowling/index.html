@@ -1801,16 +1801,24 @@ a{color:var(--ha-cyan)}
         }
         ctx.closePath();
       }
-      function drawTree(ctx, x, y, s, t, phase) {
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.scale(s, s);
+      /* BOWLING-TREE-SPRITE-2026-12-01: the Christmas tree pins were drawn
+         with ~100 shadowBlur ops per frame (10 trees x tiers + 6 lights +
+         star), which rasterizes at ~2-4fps in December and made the game
+         feel frozen ("cant shoot, frozen", Boss Mode frames 9-10). The
+         static tree (shadow, trunk, tiers + green glow) and the gold star
+         (with glow) are now pre-rendered ONCE to offscreen sprites at
+         load; each frame just drawImages them. The 6 lights still twinkle
+         per frame (alpha only, no shadowBlur — the 1.7px glow was
+         invisible at this size) and the star still pulses (sprite scale).
+         The tree looks identical; only the per-frame cost changed. */
+      var TREE_BODY_SPRITE = null, TREE_STAR_SPRITE = null;
+      function drawTreeBody(g) {
         /* soft shadow under the tree */
-        ctx.fillStyle = "rgba(0,0,0,.3)";
-        ctx.beginPath(); ctx.ellipse(0, 13.5, 9, 3, 0, 0, 6.29); ctx.fill();
+        g.fillStyle = "rgba(0,0,0,.3)";
+        g.beginPath(); g.ellipse(0, 13.5, 9, 3, 0, 0, 6.29); g.fill();
         /* trunk */
-        ctx.fillStyle = "#7a4a21";
-        ctx.fillRect(-2.5, 8, 5, 5.5);
+        g.fillStyle = "#7a4a21";
+        g.fillRect(-2.5, 8, 5, 5.5);
         /* three tiers, light (top) to dark (bottom), with a soft green glow so the
            tree pops against the near-black lane */
         var tiers = [
@@ -1818,53 +1826,71 @@ a{color:var(--ha-cyan)}
           { apex: -11, base: -2, hw: 7.5, col: "#2bb25e" },
           { apex: -6,  base: 7,  hw: 10,  col: "#1e9e50" }
         ];
-        ctx.shadowColor = "rgba(80,255,150,.5)";
-        ctx.shadowBlur = 7;
+        g.shadowColor = "rgba(80,255,150,.5)";
+        g.shadowBlur = 7;
         tiers.forEach(function (tr) {
-          ctx.fillStyle = tr.col;
-          ctx.beginPath();
-          ctx.moveTo(0, tr.apex);
-          ctx.lineTo(-tr.hw, tr.base);
-          ctx.lineTo(tr.hw, tr.base);
-          ctx.closePath();
-          ctx.fill();
+          g.fillStyle = tr.col;
+          g.beginPath();
+          g.moveTo(0, tr.apex);
+          g.lineTo(-tr.hw, tr.base);
+          g.lineTo(tr.hw, tr.base);
+          g.closePath();
+          g.fill();
         });
-        ctx.shadowBlur = 0;
-        ctx.strokeStyle = "rgba(0,50,20,.55)";
-        ctx.lineWidth = 0.8;
+        g.shadowBlur = 0;
+        g.strokeStyle = "rgba(0,50,20,.55)";
+        g.lineWidth = 0.8;
         tiers.forEach(function (tr) {
-          ctx.beginPath();
-          ctx.moveTo(0, tr.apex);
-          ctx.lineTo(-tr.hw, tr.base);
-          ctx.lineTo(tr.hw, tr.base);
-          ctx.closePath();
-          ctx.stroke();
+          g.beginPath();
+          g.moveTo(0, tr.apex);
+          g.lineTo(-tr.hw, tr.base);
+          g.lineTo(tr.hw, tr.base);
+          g.closePath();
+          g.stroke();
         });
-        /* glowing Christmas lights — additive, twinkling, hot white core */
+      }
+      function buildTreeSprites() {
+        var c = document.createElement("canvas");
+        c.width = 96; c.height = 96;
+        var g = c.getContext("2d");
+        g.translate(48, 48); g.scale(2, 2);
+        drawTreeBody(g);
+        TREE_BODY_SPRITE = c;
+        var s = document.createElement("canvas");
+        s.width = 48; s.height = 48;
+        var sg = s.getContext("2d");
+        sg.translate(24, 24); sg.scale(2, 2);
+        sg.shadowColor = "#ffd76a";
+        sg.shadowBlur = 8;
+        sg.fillStyle = "#ffd76a";
+        starPath(sg, 0, 0, 3.4, 1.5);
+        sg.fill();
+        TREE_STAR_SPRITE = s;
+      }
+      function drawTree(ctx, x, y, s, t, phase) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(s, s);
+        if (!TREE_BODY_SPRITE) buildTreeSprites();
+        /* static tree body (glow baked in) — one drawImage, no per-frame shadowBlur */
+        ctx.drawImage(TREE_BODY_SPRITE, -24, -24, 48, 48);
+        /* glowing Christmas lights — additive, twinkling, hot white core (alpha only) */
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
         LIGHTS.forEach(function (L, i) {
           var col = LIGHT_COLORS[L.c];
           var a = 0.55 + 0.45 * Math.sin(t / 300 + phase + i * 1.1);
           ctx.globalAlpha = a;
-          ctx.shadowColor = col;
-          ctx.shadowBlur = 5;
           ctx.fillStyle = col;
           ctx.beginPath(); ctx.arc(L.x, L.y, 1.7, 0, 6.29); ctx.fill();
-          ctx.shadowBlur = 0;
           ctx.fillStyle = "rgba(255,255,255,.95)";
           ctx.beginPath(); ctx.arc(L.x, L.y, 0.8, 0, 6.29); ctx.fill();
         });
         ctx.restore();
-        /* gold star on top, gently pulsing */
+        /* gold star on top, gently pulsing (sprite scale) */
         var pulse = 1 + 0.12 * Math.sin(t / 350 + phase);
-        ctx.save();
-        ctx.shadowColor = "#ffd76a";
-        ctx.shadowBlur = 8;
-        ctx.fillStyle = "#ffd76a";
-        starPath(ctx, 0, -17.5, 3.4 * pulse, 1.5 * pulse);
-        ctx.fill();
-        ctx.restore();
+        var ss = 24 * pulse;
+        ctx.drawImage(TREE_STAR_SPRITE, -ss / 2, -17.5 - ss / 2, ss, ss);
         ctx.restore();
       }
       /* December snowfall (screen space, 660x400): gentle, like the preview. */
