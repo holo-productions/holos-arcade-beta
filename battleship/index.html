@@ -555,7 +555,7 @@ body[data-phase="done"] .boards,
 body[data-phase="done"] #placePanel,
 body[data-phase="done"] .log-details,
 body[data-phase="done"] #battlePanel .battle-stats,
-body[data-phase="done"] #battlePanel h2,
+body[data-phase="done"] #battlePanel > h2, /* BATTLESHIP-SOUNDS-ENDMENU-STATS-2026-12-01: direct-child only — the old descendant selector also hid #resultTitle (Victory!/Defeat) inside #resultBox, so the end menu showed its text + button but no heading. */
 body[data-phase="done"] #practiceTools{display:none}
 /* in done the result box IS the message — the bar repeats it */
 body[data-phase="done"] .msgbar{display:none}
@@ -1468,6 +1468,30 @@ function beep(freq, dur, type, vol, slideTo){
 function sndMiss(){ beep(520, .18, "sine", .07, 240); }
 function sndHit(){ beep(160, .3, "sawtooth", .10, 55); }
 function sndSunk(){ beep(220, .55, "sawtooth", .11, 40); setTimeout(function(){ beep(110, .5, "square", .07, 38); }, 160); }
+/* BATTLESHIP-SOUNDS-ENDMENU-STATS-2026-12-01: two distinct sink sounds (Holo 21:47).
+   sndSinkThem — YOU sink an enemy ship: a rising major triad (C-E-G),
+   triangle wave, bright and triumphant. Distinct from the win jingle (a
+   long melody), the sunk fanfare sndSunk (low descending sawtooth +
+   square), sndHit (single low sawtooth) and sndMiss (high sine blip).
+   sndSinkMe — YOUR ship gets sunk: a single long descending triangle
+   slide (G4 -> G3), mournful, low and slow. Distinct from sndSunk's
+   stepped two-note fanfare and from the rising triad. Both ride beep(),
+   so they respect settings.sound and the Christmas mute (xmas-muted-2026).
+   window.__bsSinkSounds counts actual plays (test hook, mirrors
+   window.__winJingle); it only increments when the sound is not muted. */
+window.__bsSinkSounds = window.__bsSinkSounds || { them: 0, me: 0 };
+function sndSinkThem(){
+  if(window.__xmasMuted || !settings.sound) return;
+  window.__bsSinkSounds.them++;
+  beep(523, .12, "triangle", .12);
+  setTimeout(function(){ beep(659, .12, "triangle", .12); }, 110);
+  setTimeout(function(){ beep(784, .28, "triangle", .12); }, 220);
+}
+function sndSinkMe(){
+  if(window.__xmasMuted || !settings.sound) return;
+  window.__bsSinkSounds.me++;
+  beep(392, .55, "triangle", .10, 98);
+}
 function sndPlace(){ beep(340, .09, "triangle", .09); }
 
 /* ---------- game state ---------- */
@@ -1837,6 +1861,25 @@ function applyShot(fleet, shots, i){
   return {hit:true, sunk:null};
 }
 function fleetSunk(fleet){ return fleet.every(function(sh){ return sh.sunk; }); }
+/* BATTLESHIP-SOUNDS-ENDMENU-STATS-2026-12-01: sunk is DERIVED from the shots map, never trusted from a stored
+   flag. In a duel each device publishes BOTH fleets; the owner's own
+   publish rewrites its fleet from its local G.player, whose sunk flags are
+   never set by incoming shots (incoming shots arrive as a shots map, never
+   through applyShot). The next poll then clobbered the shooter's sunk
+   flags back to false — #bSunk fell to "0 / 5", fleetSunk() never went
+   true, and the duel never ended (no end menu). Recomputing hits/sunk
+   from the shots map on every apply makes the record's stored flags
+   harmless and the win detection exact. */
+function reconcileFleet(fleet, shots){
+  fleet.forEach(function(sh){
+    sh.hits = (sh.cells || []).filter(function(c){ return shots && shots[c] === "hit"; });
+    sh.sunk = sh.cells.length > 0 && sh.hits.length >= sh.size;
+  });
+}
+function reconcileAll(){
+  reconcileFleet(G.enemy, G.playerShots);
+  reconcileFleet(G.player, G.aiShots);
+}
 
 function computeHint(){
   /* next to an unsunk hit first */
@@ -1860,9 +1903,10 @@ async function onEnemyCell(i){
   hintCell = -1;
   G.busy = true; G.shots++; G.lastPlayerShot = i;
   var res = applyShot(G.enemy, G.playerShots, i);
+  reconcileAll(); /* BATTLESHIP-SOUNDS-ENDMENU-STATS-2026-12-01: re-derive sunk from the shots map before the win check — a poll may have clobbered earlier sunk flags (see reconcileFleet). */
   if(res.hit){
     G.hits++;
-    if(res.sunk){ if (!fleetSunk(G.enemy)) sndSunk(); /* CHRISTMAS-WIN-JINGLE-ONE-SOUND-2026-12-01: final sinking shot stays silent — endGame plays the win sound (jingle in December, sunk fanfare in January) */ setMsg("You sank their " + res.sunk.name + "!", ""); logLine("💥 " + coordName(i) + " — hit! You sank their " + res.sunk.name + ".", "good"); }
+    if(res.sunk){ if (!fleetSunk(G.enemy)) sndSinkThem(); /* BATTLESHIP-SOUNDS-ENDMENU-STATS-2026-12-01: the triumphant triad for a mid-game sink; the final sinking shot stays silent — endGame plays the win sound (jingle in December, sunk fanfare in January) */ setMsg("You sank their " + res.sunk.name + "!", ""); logLine("💥 " + coordName(i) + " — hit! You sank their " + res.sunk.name + ".", "good"); }
     else { sndHit(); setMsg("Hit at " + coordName(i) + "!", "Something's burning out there — finish it off."); logLine("🎯 " + coordName(i) + " — hit!", "good"); }
   } else {
     sndMiss(); setMsg("Miss at " + coordName(i) + ".", "Just water. The enemy is preparing to fire…");
@@ -1891,6 +1935,7 @@ async function onEnemyCell(i){
   await sleep(750);
   if(G.phase!=="battle") return;
   aiTurn();
+  reconcileAll(); /* BATTLESHIP-SOUNDS-ENDMENU-STATS-2026-12-01: re-derive sunk after the AI shot so the loss check reads the true fleet state. */
   renderAll();
   if(fleetSunk(G.player)){ endGame(false); return; }
   G.busy = false;
@@ -1956,7 +2001,7 @@ function aiTurn(){
   if(res.hit){
     G.aiOpenHits.push(i);
     if(res.sunk){
-      sndSunk();
+      sndSinkMe(); /* BATTLESHIP-SOUNDS-ENDMENU-STATS-2026-12-01: the mournful slide when YOUR ship is sunk (solo: the AI sank it; the final one ends the game, and a loss has no other sound). */
       G.aiOpenHits = G.aiOpenHits.filter(function(h){ return res.sunk.cells.indexOf(h)<0; });
       if(settings.difficulty === "hard"){
         /* rule out the water around a sunk ship — no ship can touch it diagonally
@@ -1987,6 +2032,10 @@ function aiTurn(){
 
 /* ---------- end of game ---------- */
 function endGame(won){
+  /* BATTLESHIP-SOUNDS-ENDMENU-STATS-2026-12-01: idempotent — the win can arrive twice (publish success + the poll
+     seeing status "won"); the second call must not re-log, re-count, or
+     re-show the menu. */
+  if(G.phase === "done") return;
   G.phase = "done"; G.busy = false; hintCell = -1;
   if(G.practice){
     var pacc = G.shots ? Math.round(G.hits/G.shots*100) : 0;
@@ -2352,6 +2401,8 @@ window.addEventListener("resize", function(){ if(tourIdx>=0) showTourStep(tourId
   var bsPollTimer = null;
   var bsSeenMoves = -1;
   var bsSeenUpdated = -1;
+  var bsSndPrevSunk = null; /* BATTLESHIP-SOUNDS-ENDMENU-STATS-2026-12-01: my fleet's sunk flags at the last apply — a ship newly sunk after a poll is the "your ship got sunk" moment. */
+  var bsSndMid = null;      /* BATTLESHIP-SOUNDS-ENDMENU-STATS-2026-12-01: match id the prime belongs to — a new match re-primes (no sound on open/restore). */
   var bsBusy = false;                 // one match write in flight at a time
   var bsSyncOn = false;               // sync-error state (Retry shown)
   var bsLiveName = {};                // uid -> live Code Name cache
@@ -2416,6 +2467,7 @@ window.addEventListener("resize", function(){ if(tourIdx>=0) showTourStep(tourId
     bsStopPoll();
     bsMatch = null; bsMid = null; bsContext = null;
     bsSeenMoves = -1; bsSeenUpdated = -1;
+    bsSndPrevSunk = null; bsSndMid = null; /* BATTLESHIP-SOUNDS-ENDMENU-STATS-2026-12-01: a cleared match must not leak its sunk prime into the next one. */
     bsSyncOn = false;
     if(clearLS !== false){ try{ localStorage.removeItem(LS_MATCH); }catch(e){} }
     try{ var bar = $("friendBar"); if(bar) bar.style.display = "none"; }catch(e){}
@@ -2494,6 +2546,7 @@ window.addEventListener("resize", function(){ if(tourIdx>=0) showTourStep(tourId
   }
   function bsSerialize(nextTurnUid){
     var me = bsUid();
+    reconcileAll(); /* BATTLESHIP-SOUNDS-ENDMENU-STATS-2026-12-01: publish true sunk flags — the receiver re-derives them anyway, but the record should carry the truth. */
     var opp = bsMatch ? bsOppUid(bsMatch) : (bsContext ? bsContext.uid : null);
     var state = { mode: "take-turns", turnUid: nextTurnUid, fleets: {}, shots: {} };
     if(me){
@@ -2545,6 +2598,10 @@ window.addEventListener("resize", function(){ if(tourIdx>=0) showTourStep(tourId
       if(bsMatch.lastMoveBy && bsMatch.lastMoveBy === me) G.lastPlayerShot = bsMatch.lastMoveCell;
       else if(bsMatch.lastMoveBy && bsMatch.lastMoveBy === opp) G.lastAiShot = bsMatch.lastMoveCell;
     }
+    /* BATTLESHIP-SOUNDS-ENDMENU-STATS-2026-12-01: THE fix — re-derive every ship's hits/sunk from the shots maps
+       now that the fleets + shots are restored. Without this, the stored
+       sunk flags (clobbered by the opponent's publish) were trusted. */
+    reconcileAll();
   }
   function bsRefreshLiveName(m){
     var uid = bsOppUid(m);
@@ -2786,11 +2843,34 @@ window.addEventListener("resize", function(){ if(tourIdx>=0) showTourStep(tourId
       return;
     }
     if(m.status === "playing" || m.status === "waiting" || m.status === "won") bsRefreshLiveName(m);
+    /* BATTLESHIP-SOUNDS-ENDMENU-STATS-2026-12-01: re-prime on match change (open/restore must never sound), then
+       snapshot my fleet's sunk flags before the apply. */
+    if(bsSndMid !== bsMid){ bsSndMid = bsMid; bsSndPrevSunk = null; }
     bsApplyState(m.state);
+    if(G.phase === "battle"){
+      var bsCurSunk = G.player.map(function(s){ return !!s.sunk; });
+      if(bsSndPrevSunk){
+        var bsNewlySunk = false;
+        bsCurSunk.forEach(function(v, k){ if(v && !bsSndPrevSunk[k]) bsNewlySunk = true; });
+        /* the opponent's shot arrived as a shots map — a ship that just
+           became sunk is MY ship getting sunk (sndSinkMe). The final one
+           ends the game below; the sound is the loss signal. */
+        if(bsNewlySunk) sndSinkMe();
+      }
+      bsSndPrevSunk = bsCurSunk;
+    }
     if(m.status === "won" && G.phase !== "done"){
       endGame(m.winner === me);
     } else if(m.status === "playing"){
       bsSetTurnStatus(m);
+      /* BATTLESHIP-SOUNDS-ENDMENU-STATS-2026-12-01: safety net — the shots map is the source of truth, so a
+         fully-sunk fleet ends the game even if the winning publish never
+         carried won:true (older client, lost patch). fleetSunk reads the
+         reconciled flags, so this can only fire on a genuine full sink. */
+      if(G.phase === "battle"){
+        if(fleetSunk(G.enemy)) endGame(true);
+        else if(fleetSunk(G.player)) endGame(false);
+      }
     }
     bsUpdateFriendBar();
     renderAll();
