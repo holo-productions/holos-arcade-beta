@@ -119,6 +119,11 @@
     display: flex; align-items: center; justify-content: center;
     box-shadow: 0 0 12px rgba(0, 229, 255, .35);
   }
+  /* YLOPONOM-ROLL-FIX-2026-12-04: centre dice are tappable to roll on your
+     turn — pointer + pulse so it reads as a button, not a display. */
+  #ge-dice.ge-dice-can-roll { cursor: pointer; }
+  #ge-dice.ge-dice-can-roll .ge-die { animation: geDicePulse 1.2s ease-in-out infinite; }
+  @keyframes geDicePulse { 0%,100% { box-shadow: 0 0 12px rgba(0,229,255,.35); } 50% { box-shadow: 0 0 24px rgba(0,229,255,.85); } }
   #ge-centre-msg { font-size: 14px; color: #B9B9D6; min-height: 20px; }
   #ge-centre-msg:empty::before { content: "Welcome to yloponom — roll to begin!"; color: #8A8AB0; }
   /* ---------- side panels ---------- */
@@ -132,8 +137,11 @@
   #ge-players { flex: 0 0 auto; }
   #ge-actions { flex: 0 0 auto; }
   #ge-log { flex: 1; min-height: 0; overflow-y: auto; }
+  /* YLOPONOM-ROLL-FIX-2026-12-04: no misleading "Loading…" placeholder —
+     an empty players/actions panel is just blank (the old text stayed up
+     even after the game was joined, when a render bug had emptied them). */
   #ge-players:empty::before, #ge-actions:empty::before {
-    content: "Loading…"; color: #6E6E94; font-size: 13px;
+    content: ""; color: #6E6E94; font-size: 13px;
   }
   #ge-log:empty::before { content: "Game log will appear here."; color: #6E6E94; font-size: 13px; }
   #ge-players h2, #ge-actions h2, #ge-log h2 {
@@ -907,7 +915,8 @@ body { background: #07130D; }
         <div class="ge-centre">
           <div class="ge-duck">&#127876;</div>
           <h1>YLO<span>PONOM</span></h1>
-          <div id="ge-dice"></div>
+          <!-- YLOPONOM-ROLL-FIX-2026-12-04: centre dice are tappable to roll (data-act="roll"); renderDice highlights them only on your roll turn. -->
+          <div id="ge-dice" data-act="roll" title="Tap to roll"></div>
           <div id="ge-centre-msg"></div>
         </div>
       </div>
@@ -1199,6 +1208,45 @@ const GE = (function () {
     if (obj.players.length < 1 || obj.players.length > 4 || obj.sq.length !== 40) return false;
     if (typeof obj.cur !== 'number' || obj.cur < 0 || obj.cur >= obj.players.length) return false;
     G = JSON.parse(JSON.stringify(obj));
+    // YLOPONOM-ROLL-FIX-2026-12-04: RTDB prunes empty arrays on write, so a
+    // state round-tripped through Firebase can come back missing array
+    // fields (notably players[].outCards: []). Anything reading
+    // p.outCards.length (renderPlayers, timeoutCard, trades, card effects)
+    // then throws and kills the whole render — the side panel stays empty
+    // ("Loading…") and the Roll button never appears. Restore the defaults
+    // here so a loaded state is always complete.
+    if (!Array.isArray(G.log)) G.log = [];
+    if (!G.decks || typeof G.decks !== 'object') G.decks = { glitch: [], prize: [] };
+    if (!Array.isArray(G.decks.glitch)) G.decks.glitch = [];
+    if (!Array.isArray(G.decks.prize)) G.decks.prize = [];
+    if (typeof G.doubles !== 'number') G.doubles = 0;
+    if (typeof G.turnCount !== 'number') G.turnCount = 0;
+    if (typeof G.extraRoll !== 'boolean') G.extraRoll = false;
+    if (G.trade === undefined) G.trade = null;
+    if (G.debt === undefined) G.debt = null;
+    if (G.winner === undefined) G.winner = null;
+    if (G.lastRoll === undefined) G.lastRoll = null;
+    G.players.forEach(function (p) {
+      if (!Array.isArray(p.outCards)) p.outCards = [];
+      if (typeof p.toTurns !== 'number') p.toTurns = 0;
+      if (typeof p.inTO !== 'boolean') p.inTO = false;
+      if (typeof p.bankrupt !== 'boolean') p.bankrupt = false;
+      if (typeof p.isCPU !== 'boolean') p.isCPU = false;
+      if (typeof p.money !== 'number') p.money = 0;
+      if (typeof p.pos !== 'number' || p.pos < 0 || p.pos > 39) p.pos = 0;
+      if (typeof p.token !== 'string') p.token = '';
+      if (typeof p.tokenEmoji !== 'string') p.tokenEmoji = '';
+      if (typeof p.tokenImg !== 'string') p.tokenImg = '';
+      if (typeof p.diff !== 'string') p.diff = 'normal';
+    });
+    for (let i = 0; i < G.sq.length; i++) {
+      const st = G.sq[i];
+      if (!st || typeof st !== 'object') { G.sq[i] = { owner: null, booths: 0, mega: false, mortgaged: false }; continue; }
+      if (st.owner === undefined) st.owner = null;
+      if (typeof st.booths !== 'number') st.booths = 0;
+      if (typeof st.mega !== 'boolean') st.mega = false;
+      if (typeof st.mortgaged !== 'boolean') st.mortgaged = false;
+    }
     return true;
   }
   // Tiebreak (Decision 3, adapted for Glitch Empire): the win is
@@ -1920,6 +1968,13 @@ const GE = (function () {
   const TUT_KEY = 'tutorial_shown_' + SLUG;
 
   let started = false;      // a game has been started (pop-up dismissed)
+  // YLOPONOM-ROLL-FIX-2026-12-04: an online match counts as "playing" once
+  // the match is loaded, even if the local `started` flag was never set
+  // (a join that raced the pop-up, a poll re-render, a restored session).
+  // The old code gated ALL actions on `started`, so a missed setStarted
+  // left the side panel empty and the Roll button unreachable.
+  function isOnlineMatch() { return !!(window.GE_ONLINE && window.GE_ONLINE.isOnline()); }
+  function isPlaying() { return started || isOnlineMatch(); }
   let cpuTimer = null;      // timer driving CPU turns
   let passOverlay = false;  // pass-and-play "pass the device" overlay showing
   let lastJingle = -1;      // last win-jingle index (never repeat twice in a row)
@@ -2203,11 +2258,16 @@ const GE = (function () {
   function render() {
     const G = GE.state();
     if (!G) return;
-    renderBoard(G);
-    renderPlayers(G);
-    renderLog(G);
-    renderDice(G);
-    renderActions(G);
+    // YLOPONOM-ROLL-FIX-2026-12-04: one failing panel must never blank the
+    // rest — each sub-render is guarded so the Roll button survives a
+    // render bug in the players/log/dice panels (the old code let a single
+    // throw in renderPlayers kill renderLog/renderDice/renderActions, which
+    // is how the side panel ended up stuck on "Loading…" with no Roll).
+    try { renderBoard(G); } catch (e) { console.error('[yloponom] renderBoard failed', e); }
+    try { renderPlayers(G); } catch (e) { console.error('[yloponom] renderPlayers failed', e); }
+    try { renderLog(G); } catch (e) { console.error('[yloponom] renderLog failed', e); }
+    try { renderDice(G); } catch (e) { console.error('[yloponom] renderDice failed', e); }
+    try { renderActions(G); } catch (e) { console.error('[yloponom] renderActions failed', e); }
   }
   function renderBoard(G) {
     for (let i = 0; i < 40; i++) {
@@ -2267,8 +2327,8 @@ const GE = (function () {
         + (p.isCPU ? '<span class="ge-p-cpu">CPU</span>' : '')
         + (p.bankrupt ? '<span class="ge-p-out">OUT</span>' : '') + '</div>'
         + '<div class="ge-p-money">💰 ' + money(p.money) + '</div>'
-        + '<div class="ge-p-sub">' + props.length + ' properties · ' + b.booths + ' booths · ' + b.mega + ' mega · ' + p.outCards.length + ' Get Out</div>'
-        + '<div class="ge-p-pos">📍 ' + esc(GE_BOARD[p.pos].name) + (p.inTO ? ' (Time Out ' + p.toTurns + '/3)' : '') + '</div>'
+        + '<div class="ge-p-sub">' + props.length + ' properties · ' + b.booths + ' booths · ' + b.mega + ' mega · ' + (p.outCards || []).length + ' Get Out</div>'
+        + '<div class="ge-p-pos">📍 ' + esc((GE_BOARD[p.pos] || { name: '?' }).name) + (p.inTO ? ' (Time Out ' + p.toTurns + '/3)' : '') + '</div>'
         + '</div>';
     });
     el.innerHTML = h;
@@ -2276,7 +2336,7 @@ const GE = (function () {
   function renderLog(G) {
     const el = $('ge-log');
     if (!el) return;
-    const lines = G.log.slice(-30);
+    const lines = (G.log || []).slice(-30);
     el.innerHTML = lines.map(function (l) { return '<div class="ge-log-line">' + esc(l) + '</div>'; }).join('');
     el.scrollTop = el.scrollHeight;
   }
@@ -2285,6 +2345,15 @@ const GE = (function () {
     if (!el) return;
     if (G.lastRoll) el.innerHTML = '<span class="ge-die">🎲 ' + G.lastRoll[0] + '</span><span class="ge-die">🎲 ' + G.lastRoll[1] + '</span>';
     else el.innerHTML = '<span class="ge-die">🎲</span><span class="ge-die">🎲</span>';
+    // YLOPONOM-ROLL-FIX-2026-12-04: the centre dice are tappable to roll
+    // (data-act="roll" on the container in the shell) — the obvious place
+    // to tap. Only highlighted when it is actually your roll turn; the
+    // dispatcher + doRoll still guard out-of-turn taps.
+    var online = isOnlineMatch();
+    var canRoll = isPlaying() && G.phase === 'roll' && !G.players[G.cur].isCPU
+      && (!online || (window.GE_ONLINE.isMyTurn && window.GE_ONLINE.isMyTurn()));
+    el.classList.toggle('ge-dice-can-roll', !!canRoll);
+    el.title = canRoll ? 'Tap to roll' : '';
   }
   function btn(label, fn, cls, dis) {
     return '<button type="button" class="ge-btn ' + (cls || '') + '"' + (dis ? ' disabled' : '') + ' data-act="' + fn + '">' + label + '</button>';
@@ -2292,7 +2361,12 @@ const GE = (function () {
   function renderActions(G) {
     const el = $('ge-actions');
     if (!el) return;
-    if (!started || G.phase === 'over') { el.innerHTML = ''; return; }
+    // YLOPONOM-ROLL-FIX-2026-12-04: in an online match the actions show once
+    // the match is loaded — do not depend on the fragile local `started`
+    // flag (a missed setStarted used to leave the panel empty / "Loading…"
+    // with no Roll button, even though the game was joined and it was
+    // the player's turn).
+    if ((!started && !isOnlineMatch()) || G.phase === 'over') { el.innerHTML = ''; return; }
     // ONLINE (Step 2): when it's not my turn, show a waiting line instead
     // of the action buttons (I can watch, not act).
     if (window.GE_ONLINE && window.GE_ONLINE.isOnline() && !window.GE_ONLINE.isMyTurn()) {
@@ -2314,7 +2388,7 @@ const GE = (function () {
     } else if (G.phase === 'timeout') {
       h += btn('🎲 Roll for doubles', 'timeout-roll', 'ge-btn-primary');
       h += btn('💵 Pay $50 to get out', 'timeout-pay');
-      if (p.outCards.length) h += btn('🎫 Use Get Out card (' + p.outCards.length + ')', 'timeout-card');
+      if ((p.outCards || []).length) h += btn('🎫 Use Get Out card (' + (p.outCards || []).length + ')', 'timeout-card');
       h += btn('🏠 Manage', 'manage');
       h += btn('🤝 Trade', 'trade');
     } else if (G.phase === 'roll') {
@@ -2827,7 +2901,11 @@ const GE = (function () {
       if (window.GEUI_START) window.GEUI_START();
       return;
     }
-    if (!G || !started) return;
+    // YLOPONOM-ROLL-FIX-2026-12-04: an online match counts as playing once
+    // the match is loaded (see isPlaying) — the old `!started` gate blocked
+    // every action, including a tap on the centre dice, when setStarted
+    // had been missed on join.
+    if (!G || !isPlaying()) return;
     // ONLINE (Step 2): no game actions when it's not my turn (How to Play
     // is still fine — it only reads).
     if (window.GE_ONLINE && window.GE_ONLINE.isOnline() && !window.GE_ONLINE.isMyTurn() && act !== 'howto') return;
