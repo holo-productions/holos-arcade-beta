@@ -735,6 +735,64 @@ body { background: #07130D; }
 #ge-duelbar .ge-btn { margin-left: auto; }
 #ge-duelbar .ge-btn + .ge-btn { margin-left: 0; }
 
+/* --- Waiting-for-acceptance panel (YLOPONOM-DUEL-FIX-2026-12-04) ---
+   Prominent, in the gameplay area right under the duel bar — the challenger
+   must not be able to miss that the duel is waiting for acceptance.
+   Christmas-throughout: candy-cane frame, dark green, red/green/white, no
+   yellow text. */
+#ge-waitpanel { display: none; margin: 0 0 8px; }
+#ge-waitpanel.show { display: block; }
+#ge-waitpanel .ge-wait-card {
+  border: 5px solid transparent;
+  background:
+    linear-gradient(#122A1E, #122A1E) padding-box,
+    repeating-linear-gradient(45deg, #d4242c 0 12px, #ffffff 12px 24px) border-box;
+  border-radius: 12px;
+  padding: 16px 18px;
+  color: #F2FFF5;
+  box-shadow: 0 0 32px rgba(212, 36, 44, .35), 0 8px 32px rgba(0, 0, 0, .55);
+  text-align: center;
+}
+#ge-waitpanel .ge-wait-title {
+  font-family: 'Mountains of Christmas', cursive;
+  font-size: 26px;
+  line-height: 1.15;
+  color: #2FBF71;
+  margin-bottom: 6px;
+}
+#ge-waitpanel.ge-wait-broken .ge-wait-title { color: #E63946; }
+#ge-waitpanel .ge-wait-body { font-size: 17px; font-weight: 700; color: #ffffff; margin: 4px 0; line-height: 1.4; }
+#ge-waitpanel .ge-wait-body b { color: #B8F5C8; }
+#ge-waitpanel .ge-wait-sub { font-size: 13px; color: #D8E8DC; margin: 6px 0 4px; line-height: 1.4; }
+#ge-waitpanel .ge-modal-actions { justify-content: center; margin-top: 12px; }
+
+/* --- Join states (YLOPONOM-DUEL-FIX-2026-12-04) ---
+   The "Joining your duel…" loading card and the persistent join-error
+   card shown IN PLACE OF the start pop-up when a ?match= link is opened.
+   Same Christmas-throughout candy-cane frame as the waiting panel. */
+.ge-join-card {
+  border: 5px solid transparent;
+  background:
+    linear-gradient(#122A1E, #122A1E) padding-box,
+    repeating-linear-gradient(45deg, #d4242c 0 12px, #ffffff 12px 24px) border-box;
+  border-radius: 12px;
+  padding: 20px 22px;
+  color: #F2FFF5;
+  box-shadow: 0 0 32px rgba(212, 36, 44, .35), 0 8px 32px rgba(0, 0, 0, .55);
+  text-align: center;
+  max-width: 520px;
+  margin: 0 auto;
+}
+.ge-join-card .ge-join-title {
+  font-family: 'Mountains of Christmas', cursive;
+  font-size: 28px;
+  line-height: 1.15;
+  color: #2FBF71;
+  margin-bottom: 8px;
+}
+.ge-join-card .ge-join-body { font-size: 16px; font-weight: 600; color: #ffffff; margin: 4px 0; line-height: 1.45; }
+.ge-join-card .ge-modal-actions { justify-content: center; margin-top: 14px; }
+
 /* --- Accept pop-up (overlay card, built by ge-online.js) --- */
 #ge-acceptpop {
   position: fixed;
@@ -834,6 +892,12 @@ body { background: #07130D; }
   #ge-duelbar .ge-btn { padding: 4px 8px; font-size: 13px; }
   #ge-acceptpop .ge-accept-card { padding: 14px; }
   .ge-friend-list { max-height: 200px; }
+  #ge-waitpanel .ge-wait-title { font-size: 22px; }
+  #ge-waitpanel .ge-wait-body { font-size: 15px; }
+  #ge-waitpanel .ge-wait-card { padding: 12px 14px; }
+  .ge-join-card { padding: 14px 16px; }
+  .ge-join-card .ge-join-title { font-size: 24px; }
+  .ge-join-card .ge-join-body { font-size: 14px; }
 }
 
   </style>
@@ -3295,7 +3359,51 @@ const GE = (function () {
   function geIsOnline() { return !!geMatch; }
   function geIsMyTurn(m) {
     m = m || geMatch; if (!m) return false;
-    return m.status === 'playing' && m.turn === geUid();
+    // YLOPONOM-DUEL-FIX-2026-12-04: a match whose accept never completed
+    // (flipped to 'playing' by something other than geAccept's final
+    // branch) is NOT a real turn — never report "my turn" for it.
+    return m.status === 'playing' && geAcceptComplete(m) && m.turn === geUid();
+  }
+  // YLOPONOM-DUEL-FIX-2026-12-04 — accept-completeness.
+  // True ONLY when geAccept's final-accept branch has run: every invitee
+  // flag is true, turnOrder is the complete final order, and the engine
+  // state was built (state.ge present). A match flipped to 'playing' by
+  // anything else (e.g. the hub's generic accept, which PATCHes only
+  // {status:'playing', turn:xUid}) fails this check — that is the broken
+  // state Holo hit on 2026-12-04 (status 'playing', bAccepted false,
+  // turnOrder empty, no state.ge).
+  function geTurnOrderLen(m) {
+    var t = m && m.turnOrder;
+    if (!t) return 0;
+    if (Array.isArray(t)) return t.length;
+    if (typeof t === 'object') return Object.keys(t).length;
+    return 0;
+  }
+  function geAcceptComplete(m) {
+    if (!m || m.status !== 'playing') return false;
+    var players = gePlayerUids(m);
+    var n = m.playerCount || players.length;
+    for (var i = 0; i < players.length; i++) {
+      var u = players[i];
+      if (u === m.aUid) continue; // challenger has no accept flag
+      var flag = (u === m.bUid) ? 'bAccepted' : (u === m.cUid) ? 'cAccepted' : (u === m.dUid) ? 'dAccepted' : null;
+      if (flag && !m[flag]) return false;
+    }
+    if (geTurnOrderLen(m) !== n) return false;
+    if (!m.state || !m.state.ge) return false;
+    return true;
+  }
+  // UIDs (invitees only) who have NOT accepted yet.
+  function geWaitingFor(m) {
+    var out = [];
+    var players = gePlayerUids(m);
+    for (var i = 0; i < players.length; i++) {
+      var u = players[i];
+      if (u === m.aUid) continue;
+      var flag = (u === m.bUid) ? 'bAccepted' : (u === m.cUid) ? 'cAccepted' : (u === m.dUid) ? 'dAccepted' : null;
+      if (!flag || !m[flag]) out.push(u);
+    }
+    return out;
   }
   // Which accept flag am I? (challenger has none — they don't accept.)
   function geMyFlag(m) {
@@ -3409,13 +3517,16 @@ const GE = (function () {
   function geRenderDuelBar() {
     var bar = document.getElementById('ge-duelbar');
     if (!bar) { if (geMatch) bar = geDuelBarEl(); else return; }
-    if (!geMatch) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
+    if (!geMatch) { bar.style.display = 'none'; bar.innerHTML = ''; geRenderWaitPanel(); return; }
     var m = geMatch;
     var me = geUid();
     var names = gePlayerUids(m).map(function (u) { return geNameFor(m, u); });
     var roomName = m.name || geDefaultRoomName(names);
     var turnTxt;
     if (m.status === 'waiting') turnTxt = '⏳ Waiting for accepts…';
+    // YLOPONOM-DUEL-FIX-2026-12-04: a 'playing' match whose accept never
+    // completed is broken — say so plainly instead of "Your turn!".
+    else if (m.status === 'playing' && !geAcceptComplete(m)) turnTxt = '⚠️ Duel didn’t start properly';
     else if (m.status === 'playing') turnTxt = (m.turn === me) ? '🔥 Your turn!' : ('⏳ ' + geNameFor(m, m.turn) + '’s turn');
     else if (m.status === 'won') turnTxt = '🏆 ' + (m.winner ? geNameFor(m, m.winner) : '') + ' won!';
     else if (m.status === 'draw') turnTxt = '🤝 A draw!';
@@ -3426,10 +3537,114 @@ const GE = (function () {
       + '<span class="ge-duel-turn">' + geEsc(turnTxt) + '</span>'
       + (isHost && m.status !== 'won' && m.status !== 'draw' ? '<button type="button" class="ge-btn ge-btn-sm" data-ge-act="duel-rename">✏️ Rename</button>' : '')
       + '<button type="button" class="ge-btn ge-btn-sm" data-ge-act="duel-leave">🚪 Leave</button>';
+    // Keep the waiting panel in sync with the bar (it is rendered together).
+    geRenderWaitPanel();
   }
   function geHideDuelBar() {
     var bar = document.getElementById('ge-duelbar');
     if (bar) { bar.style.display = 'none'; bar.innerHTML = ''; }
+    geRenderWaitPanel();
+  }
+
+  // ===== 5b. waiting-for-acceptance panel (YLOPONOM-DUEL-FIX-2026-12-04) =====
+  // Prominent, in the gameplay area right under the duel bar — Holo
+  // (2026-12-04 20:50) could not tell the duel was waiting for acceptance
+  // from the small duel-bar line alone. This names the opponent(s) still
+  // to accept and says plainly the game is waiting for them. It also
+  // covers the broken 'playing' state (status 'playing' but the accept
+  // never completed — e.g. the hub flipped it without bAccepted /
+  // turnOrder / state.ge): instead of a confusing "Your turn!", it says
+  // the duel didn't start properly and offers a fresh challenge.
+  function geWaitPanelEl() {
+    var p = document.getElementById('ge-waitpanel');
+    if (p) return p;
+    p = document.createElement('div');
+    p.id = 'ge-waitpanel';
+    var app = document.getElementById('ge-app');
+    var bar = document.getElementById('ge-duelbar');
+    if (app) {
+      if (bar && bar.parentNode === app && bar.nextSibling) app.insertBefore(p, bar.nextSibling);
+      else if (bar && bar.parentNode === app) app.appendChild(p);
+      else if (app.firstChild) app.insertBefore(p, app.firstChild);
+      else app.appendChild(p);
+    }
+    return p;
+  }
+  function geRenderWaitPanel() {
+    var p = document.getElementById('ge-waitpanel');
+    var m = geMatch, me = geUid();
+    // Only for a live match that is waiting, or for the broken 'playing'
+    // state (accept never completed). Everywhere else the panel is hidden.
+    var broken = !!(m && m.status === 'playing' && !geAcceptComplete(m));
+    if (!m || (m.status !== 'waiting' && !broken)) {
+      if (p) { p.classList.remove('show'); p.classList.remove('ge-wait-broken'); p.innerHTML = ''; }
+      return;
+    }
+    if (!p) p = geWaitPanelEl();
+    // Keep it immediately under the duel bar.
+    var bar = document.getElementById('ge-duelbar');
+    if (bar && bar.parentNode === p.parentNode && bar.nextSibling !== p) bar.parentNode.insertBefore(p, bar.nextSibling);
+    var waiting = geWaitingFor(m);
+    var names = waiting.map(function (u) { return geNameFor(m, u); });
+    var joinNames = function (arr) {
+      if (arr.length === 1) return arr[0];
+      if (arr.length === 2) return arr[0] + ' and ' + arr[1];
+      return arr.slice(0, -1).join(', ') + ' and ' + arr[arr.length - 1];
+    };
+    var myFlag = geMyFlag(m);
+    var iNeedToAccept = !!(myFlag && !m[myFlag]);
+    var html = '';
+    if (broken) {
+      // The duel was flipped to 'playing' before the accept completed, so
+      // it has no turn order / engine state and cannot be played. Say so
+      // plainly; the challenger can send a fresh challenge (a new match).
+      p.classList.add('ge-wait-broken');
+      var challengerName = geNameFor(m, m.aUid);
+      if (m.aUid === me) {
+        html = '<div class="ge-wait-card"><div class="ge-wait-title">⚠️ This duel didn’t start properly</div>'
+          + '<div class="ge-wait-body">It flipped to “playing” before <b>' + geEsc(joinNames(names)) + '</b> accepted, so it isn’t set up yet.</div>'
+          + '<div class="ge-wait-sub">Nothing is lost — send a fresh challenge and it will start cleanly.</div>'
+          + '<div class="ge-modal-actions"><button type="button" class="ge-btn ge-btn-primary" data-ge-act="wait-resend">📨 Send a fresh challenge</button>'
+          + '<button type="button" class="ge-btn" data-ge-act="wait-cancel">🚪 Leave</button></div></div>';
+      } else {
+        html = '<div class="ge-wait-card"><div class="ge-wait-title">⚠️ This duel didn’t start properly</div>'
+          + '<div class="ge-wait-body">It flipped to “playing” before the acceptance went through, so it isn’t set up yet.</div>'
+          + '<div class="ge-wait-sub">Ask <b>' + geEsc(challengerName) + '</b> to send a fresh challenge.</div>'
+          + '<div class="ge-modal-actions"><button type="button" class="ge-btn" data-ge-act="wait-cancel">🚪 Leave</button></div></div>';
+      }
+    } else if (iNeedToAccept) {
+      // I still have to accept — the accept pop-up is the primary UI, but
+      // this panel keeps the waiting state visible if it is dismissed.
+      p.classList.remove('ge-wait-broken');
+      var challenger = geNameFor(m, m.aUid);
+      html = '<div class="ge-wait-card"><div class="ge-wait-title">⚔️ You’ve been challenged!</div>'
+        + '<div class="ge-wait-body"><b>' + geEsc(challenger) + '</b> challenged you to yloponom.</div>'
+        + '<div class="ge-wait-sub">Tap Accept to start — first to accept goes first!</div>'
+        + '<div class="ge-modal-actions"><button type="button" class="ge-btn ge-btn-primary" data-ge-act="wait-accept">✅ Accept challenge</button>'
+        + '<button type="button" class="ge-btn" data-ge-act="wait-decline">❌ Decline</button></div></div>';
+    } else {
+      // I have accepted (or I am the challenger) and am waiting for others.
+      p.classList.remove('ge-wait-broken');
+      var who = names.length ? joinNames(names) : 'the other player(s)';
+      var body = (m.aUid === me)
+        ? 'Waiting for <b>' + geEsc(who) + '</b> to accept…'
+        : 'You accepted! Waiting for <b>' + geEsc(who) + '</b> to accept…';
+      html = '<div class="ge-wait-card"><div class="ge-wait-title">⏳ Waiting for acceptance</div>'
+        + '<div class="ge-wait-body">' + body + '</div>'
+        + '<div class="ge-wait-sub">The duel starts as soon as everyone accepts. First to accept goes first!</div>'
+        + '<div class="ge-modal-actions"><button type="button" class="ge-btn ge-btn-danger" data-ge-act="wait-cancel">' + (m.aUid === me ? '🚪 Cancel challenge' : '🚪 Leave') + '</button></div></div>';
+    }
+    p.innerHTML = html;
+    p.classList.add('show');
+  }
+  // Broken 'playing' recovery (challenger): abandon the broken match and
+  // re-open the friend picker so a fresh challenge can be sent.
+  function geResendChallenge() {
+    var m = geMatch; if (!m) return;
+    var kind = (m.playerCount > 2) ? 'multi' : 'duel';
+    var diff = (m.state && m.state.difficulty) || 'normal';
+    geExitToSolo();
+    setTimeout(function () { geOpenChallenge(kind, diff); }, 60);
   }
 
   // ===== 6. accept pop-up (built dynamically — no shell change) =====
@@ -3653,9 +3868,82 @@ const GE = (function () {
       geExitToSolo();
     });
   }
+  // ===== 8b. robust pop-up control + join states (YLOPONOM-DUEL-FIX-2026-12-04) =====
+  // The ?match= join failed for Holo on 2026-12-04 21:20: the game loaded
+  // but stayed on the start pop-up (mode picker) instead of landing her in
+  // the duel. Root cause (from the code): geJoinMatch bails early with only
+  // a transient toast when auth is missing (geUid() null) or the match
+  // fetch returns null (token refresh / RTDB read failed) — the pop-up
+  // just stays, and "Duel a friend" + START opens a NEW challenge picker,
+  // not the existing match. There is no retry and no clear error.
+  // These helpers fix that:
+  //  - geHidePopupRobust hides #ge-popup directly, with NO dependency on
+  //    window.GEUI existing (geEnterMatchUI used to no-op if GEUI was not
+  //    defined yet when the join completed).
+  //  - geShowJoining / geShowJoinError replace the pop-up content with a
+  //    clear state while joining / on failure, so the mode picker is never
+  //    the dead end for a ?match= link.
+  function geHidePopupRobust() {
+    // Hide the start pop-up even if window.GEUI is not defined yet.
+    // (geJoinMatch can complete before ge-app.js defines GEUI.)
+    try { if (window.GEUI && window.GEUI.hidePopup) window.GEUI.hidePopup(); } catch (e) {}
+    var p = document.getElementById('ge-popup');
+    if (p) { p.innerHTML = ''; p.classList.remove('show'); }
+  }
+  function geJoinCardEl() {
+    var p = document.getElementById('ge-popup');
+    return p;
+  }
+  function geShowJoining() {
+    var p = geJoinCardEl();
+    if (!p) return;
+    p.innerHTML = '<div class="ge-join-card"><div class="ge-join-title">⏳ Joining your duel…</div>'
+      + '<div class="ge-join-body">Opening your yloponom match — one moment.</div></div>';
+    p.classList.add('show');
+  }
+  // kind: 'signin' | 'load' | 'ended' | 'notplayer'. Replaces the pop-up
+  // with a PERSISTENT, plain-language error (not a toast, not the mode
+  // picker) so Holo can tell exactly what is wrong and what to do.
+  function geShowJoinError(kind, detail) {
+    var p = geJoinCardEl();
+    if (!p) { geToast('⚠️ Could not open that duel — reload to try again.'); return; }
+    var title = '', body = '';
+    if (kind === 'signin') {
+      title = '🔒 You’re not signed in';
+      body = 'This duel link needs your Arcade account. Sign in to the Arcade in this browser, then reload this link to open your duel.';
+    } else if (kind === 'ended') {
+      title = '⚠️ That duel has ended';
+      body = (detail || 'This match is no longer open.') + ' Challenge again any time from the Arcade.';
+    } else if (kind === 'notplayer') {
+      title = '⚠️ That match already started';
+      body = 'Only the players in that duel can open it.';
+    } else {
+      title = '⚠️ Couldn’t load that duel';
+      body = 'The match may have ended, or the connection failed. Reload to try again — if it keeps failing, open the duel from Rooms in the Arcade instead.';
+    }
+    p.innerHTML = '<div class="ge-join-card"><div class="ge-join-title">' + geEsc(title) + '</div>'
+      + '<div class="ge-join-body">' + geEsc(body) + '</div>'
+      + '<div class="ge-modal-actions"><button type="button" class="ge-btn ge-btn-primary" data-ge-act="join-retry">🔄 Reload to try again</button>'
+      + '<button type="button" class="ge-btn" data-ge-act="join-menu">🏠 Back to the menu</button></div></div>';
+    p.classList.add('show');
+  }
+  // Wait briefly for the auth record to appear (the hub writes
+  // 'holos-firebase-auth' on sign-in; a direct link opened in a fresh tab
+  // can race it). Polls geUid() every 250ms for up to `ms`.
+  function geWaitForAuth(ms) {
+    var deadline = Date.now() + (ms || 3000);
+    return new Promise(function (resolve) {
+      (function tick() {
+        var u = geUid();
+        if (u) { resolve(u); return; }
+        if (Date.now() >= deadline) { resolve(null); return; }
+        setTimeout(tick, 250);
+      })();
+    });
+  }
   function geEnterMatchUI() {
+    geHidePopupRobust();
     if (window.GEUI) {
-      window.GEUI.hidePopup();
       window.GEUI.setStarted(true);
       window.GEUI.render();
     }
@@ -3663,47 +3951,99 @@ const GE = (function () {
   }
 
   // ===== 9. join / poll / apply =====
-  function geJoinMatch(mid) {
-    var me = geUid();
-    if (!me) { geToast('Sign in to the Arcade to play online — duels need your Arcade account.'); return Promise.resolve(false); }
-    return geApi('GET', '/turnMatches/' + encodeURIComponent(mid)).then(function (m) {
-      if (!m || typeof m !== 'object' || m.game !== GE_GAME) { geToast('⚠️ That yloponom match couldn’t be found — it may have ended, or it isn’t yours.'); return false; }
-      if (gePlayerUids(m).indexOf(me) < 0) { geToast('⚠️ That match already started — only the players can open it.'); return false; }
-      // 7-day lazy expiry (same as Bowling / TTT / Pool).
-      if ((m.status === 'playing' || m.status === 'waiting') && m.updatedAt && (Date.now() - m.updatedAt) > 7 * 86400000) {
-        geApi('PATCH', '/turnMatches/' + encodeURIComponent(mid), { status: 'expired', updatedAt: Date.now() });
-        m.status = 'expired';
+  // showErr: when true (a ?match= link or a hub hand-in — the player
+  // deliberately opened THIS match), a failed join shows the persistent
+  // error card in place of the pop-up instead of leaving the mode picker
+  // up with only a toast. The silent stored-match rejoin passes false.
+  function geJoinMatch(mid, showErr) {
+    // YLOPONOM-DUEL-FIX-2026-12-04: do not fail on the first geUid() null
+    // — the auth record can race a fresh tab. Wait briefly for it.
+    return geWaitForAuth(3000).then(function (me) {
+      if (!me) {
+        geToast('Sign in to the Arcade to play online — duels need your Arcade account.');
+        if (showErr) geShowJoinError('signin');
+        return false;
       }
-      if (m.status === 'expired') { geToast('⏳ This match expired — challenge again any time.'); return false; }
-      if (m.status === 'declined') { geToast('⚠️ This match was declined.'); return false; }
-      if (m.status === 'left') { geToast('⚠️ This match ended — a player left.'); return false; }
-      geMatch = m; geMid = mid;
-      geSeenMoves = m.moves || 0; geSeenUpdated = m.updatedAt || 0;
-      try { localStorage.setItem(GE_LS_MATCH, mid); } catch (e) {}
-      geShowDuelBar();
-      if (m.status === 'waiting') {
-        if (window.GEUI) { window.GEUI.hidePopup(); window.GEUI.setStarted(false); }
-        if (m.aUid === me) {
-          geToast('Waiting for ' + geOtherNames(m, me).join(', ') + ' to accept…');
-        } else {
-          var flag = geMyFlag(m);
-          if (flag && !m[flag]) geShowAcceptPop(m);
-          else geToast('Waiting for the other player(s) to accept…');
+      // YLOPONOM-DUEL-FIX-2026-12-04: retry the match fetch once — a
+      // transient token-refresh / RTDB failure used to leave the mode
+      // picker up with only a toast.
+      return geApi('GET', '/turnMatches/' + encodeURIComponent(mid)).then(function (m) {
+        if (!m || typeof m !== 'object') {
+          return new Promise(function (resolve) { setTimeout(resolve, 800); }).then(function () {
+            return geApi('GET', '/turnMatches/' + encodeURIComponent(mid));
+          });
         }
-        geRenderDuelBar();
-      } else if (m.status === 'won' || m.status === 'draw') {
-        geLoadState(m.state && m.state.ge);
-        if (window.GEUI) { window.GEUI.hidePopup(); window.GEUI.setStarted(true); window.GEUI.render(); window.GEUI.showGameOver(); }
-        geRenderDuelBar();
-      } else { // playing
-        geLoadState(m.state && m.state.ge);
-        geEnterMatchUI();
-        if (geIsMyTurn(m)) geToast('Your turn — roll the dice!');
-        else geToast('Waiting for ' + geNameFor(m, m.turn) + '…');
-        geMaybeDriveBot();
-      }
-      geStartPoll();
-      return true;
+        return m;
+      }).then(function (m) {
+        if (!m || typeof m !== 'object' || m.game !== GE_GAME) {
+          geToast('⚠️ That yloponom match couldn’t be found — it may have ended, or it isn’t yours.');
+          if (showErr) geShowJoinError('load');
+          return false;
+        }
+        if (gePlayerUids(m).indexOf(me) < 0) {
+          geToast('⚠️ That match already started — only the players can open it.');
+          if (showErr) geShowJoinError('notplayer');
+          return false;
+        }
+        // 7-day lazy expiry (same as Bowling / TTT / Pool).
+        if ((m.status === 'playing' || m.status === 'waiting') && m.updatedAt && (Date.now() - m.updatedAt) > 7 * 86400000) {
+          geApi('PATCH', '/turnMatches/' + encodeURIComponent(mid), { status: 'expired', updatedAt: Date.now() });
+          m.status = 'expired';
+        }
+        if (m.status === 'expired') {
+          geToast('⏳ This match expired — challenge again any time.');
+          if (showErr) geShowJoinError('ended', 'This match expired (older than 7 days).');
+          return false;
+        }
+        if (m.status === 'declined') {
+          geToast('⚠️ This match was declined.');
+          if (showErr) geShowJoinError('ended', 'This match was declined.');
+          return false;
+        }
+        if (m.status === 'left') {
+          geToast('⚠️ This match ended — a player left.');
+          if (showErr) geShowJoinError('ended', 'This match ended — a player left.');
+          return false;
+        }
+        geMatch = m; geMid = mid;
+        geSeenMoves = m.moves || 0; geSeenUpdated = m.updatedAt || 0;
+        try { localStorage.setItem(GE_LS_MATCH, mid); } catch (e) {}
+        geShowDuelBar();
+        if (m.status === 'waiting') {
+          geHidePopupRobust();
+          if (window.GEUI) window.GEUI.setStarted(false);
+          if (m.aUid === me) {
+            geToast('Waiting for ' + geOtherNames(m, me).join(', ') + ' to accept…');
+          } else {
+            var flag = geMyFlag(m);
+            if (flag && !m[flag]) geShowAcceptPop(m);
+            else geToast('Waiting for the other player(s) to accept…');
+          }
+          geRenderDuelBar();
+        } else if (m.status === 'won' || m.status === 'draw') {
+          geLoadState(m.state && m.state.ge);
+          geHidePopupRobust();
+          if (window.GEUI) { window.GEUI.setStarted(true); window.GEUI.render(); window.GEUI.showGameOver(); }
+          geRenderDuelBar();
+        } else if (m.status === 'playing' && !geAcceptComplete(m)) {
+          // YLOPONOM-DUEL-FIX-2026-12-04: broken 'playing' — the accept never
+          // completed (no turn order / engine state), so this is not a real
+          // game yet. Do NOT load state, start play, or claim a turn; show
+          // the waiting panel in its broken mode instead.
+          geHidePopupRobust();
+          if (window.GEUI) window.GEUI.setStarted(false);
+          geRenderDuelBar();
+          geToast('⚠️ This duel didn’t start properly — see above.');
+        } else { // playing (accept complete)
+          geLoadState(m.state && m.state.ge);
+          geEnterMatchUI();
+          if (geIsMyTurn(m)) geToast('Your turn — roll the dice!');
+          else geToast('Waiting for ' + geNameFor(m, m.turn) + '…');
+          geMaybeDriveBot();
+        }
+        geStartPoll();
+        return true;
+      });
     });
   }
   // A leaver's slot becomes a bot (Decision 4) even while I'm mid-turn:
@@ -3758,6 +4098,15 @@ const GE = (function () {
         return;
       }
       if (m.status === 'playing') {
+        // YLOPONOM-DUEL-FIX-2026-12-04: broken 'playing' — the accept never
+        // completed (no turn order / engine state). Do NOT load state, start
+        // play, or toast "Everyone accepted!"; show the waiting panel in
+        // its broken mode instead (geRenderDuelBar renders it).
+        if (!geAcceptComplete(m)) {
+          if (window.GEUI) { window.GEUI.hidePopup(); window.GEUI.setStarted(false); }
+          geRenderDuelBar();
+          return;
+        }
         var justStarted = (wasStatus === 'waiting');
         // ONLINE (Step 2): never clobber an in-progress turn. A turn only
         // publishes at End turn, so if the turn and the move count are
@@ -3807,11 +4156,19 @@ const GE = (function () {
     var G = (typeof GE !== 'undefined') ? GE.state() : null;
     if (!G) return Promise.resolve(false);
     if (geMatch.status !== 'playing') return Promise.resolve(false);
+    // YLOPONOM-DUEL-FIX-2026-12-04: never publish a turn for a match whose
+    // accept never completed — a broken 'playing' match has no turn order
+    // or engine state, and publishing would advance a game that never
+    // properly started.
+    if (!geAcceptComplete(geMatch)) return Promise.resolve(false);
     return gePublishTurn();
   }
   function gePublishTurn() {
     var G = GE.state();
     if (!G || !geMatch || !geMid) return Promise.resolve(false);
+    // YLOPONOM-DUEL-FIX-2026-12-04: same guard as geAfterTurnEnd (the bot
+    // driver also reaches here via maybeCpu -> onlineAfterTurn).
+    if (!geAcceptComplete(geMatch)) return Promise.resolve(false);
     gePublishing = true;
     var now = Date.now();
     var me = geUid();
@@ -4014,6 +4371,23 @@ const GE = (function () {
     if (act === 'accept-accept') { geAccept(); return; }
     if (act === 'accept-decline') { geDecline(); return; }
     if (act === 'accept-exit') { geHideAcceptPop(); geExitToSolo(); return; }
+    // YLOPONOM-DUEL-FIX-2026-12-04: waiting-panel actions.
+    if (act === 'wait-cancel') {
+      // Waiting: geLeave cancels (challenger) or declines (invitee).
+      // Broken 'playing': the match never started — just exit locally
+      // (the rules do not allow declining a 'playing' match).
+      if (geMatch && geMatch.status === 'playing' && !geAcceptComplete(geMatch)) geExitToSolo();
+      else geLeave();
+      return;
+    }
+    if (act === 'wait-accept') { if (geMatch) geShowAcceptPop(geMatch); return; }
+    if (act === 'wait-decline') { geDecline(); return; }
+    if (act === 'wait-resend') { geResendChallenge(); return; }
+    // YLOPONOM-DUEL-FIX-2026-12-04: join-error card actions. Retry reloads
+    // the same ?match= link (re-runs the join); "Back to the menu" drops
+    // ?match= so the mode picker opens fresh.
+    if (act === 'join-retry') { try { location.reload(); } catch (e) {} return; }
+    if (act === 'join-menu') { try { location.href = location.pathname; } catch (e) {} return; }
     if (act === 'rename-save') { geDoRename(); return; }
     if (act === 'rename-cancel') { if (window.GEUI) window.GEUI.hideModal(); return; }
   });
@@ -4024,13 +4398,21 @@ const GE = (function () {
     var matchParam = q ? q.get('match') : null;
     window.addEventListener('message', function (e) {
       try {
-        if (e && e.data && e.data.type === 'holo-glitch-empire-match' && e.data.mid) geJoinMatch(e.data.mid);
+        if (e && e.data && e.data.type === 'holo-glitch-empire-match' && e.data.mid) geJoinMatch(e.data.mid, true);
       } catch (err) {}
     });
     // Ready handshake (Bowling H3 lesson): the hub re-sends the match on
     // ready instead of a one-shot fallback racing the iframe load.
     try { if (window.parent && window.parent !== window) window.parent.postMessage({ type: 'holo-glitch-empire-ready', game: GE_GAME, mid: geMid || null }, '*'); } catch (e) {}
-    if (matchParam) { geJoinMatch(matchParam); return; }
+    if (matchParam) {
+      // YLOPONOM-DUEL-FIX-2026-12-04: show "Joining…" in place of the mode
+      // picker while the ?match= join is in flight, and show the persistent
+      // error card (not the picker) if it fails — Holo's 21:20 link landed
+      // on the mode picker with no way into her existing room.
+      geShowJoining();
+      geJoinMatch(matchParam, true);
+      return;
+    }
     var stored = null; try { stored = localStorage.getItem(GE_LS_MATCH); } catch (e) {}
     if (stored) {
       geApi('GET', '/turnMatches/' + encodeURIComponent(stored)).then(function (m) {
