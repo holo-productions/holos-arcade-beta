@@ -4558,7 +4558,11 @@ const GE = (function () {
       { id: '5cwdioYta7w', label: 'Cozy Country Christmas — classic songs & fireplace' }
     ];
     var GE_XMAS_LIVE_ROTATE_MS = 5 * 60 * 1000; /* switch stream every 5 minutes */
-    var liveIdx = Math.floor(Math.random() * GE_XMAS_LIVE.length); /* different first stream per load */
+    /* SYNC-2026-12-07: the stream is picked from the shared clock, not a
+       random start — every player in the same 5-minute block sees the same
+       stream at the same time. */
+    function clockLiveIdx() { return Math.floor(Date.now() / GE_XMAS_LIVE_ROTATE_MS) % GE_XMAS_LIVE.length; }
+    var liveIdx = clockLiveIdx();
     var live = document.createElement('div');
     live.className = 'ge-xmas-live';
     live.setAttribute('aria-hidden', 'true');
@@ -4645,8 +4649,12 @@ const GE = (function () {
       try { st = livePlayer.getPlayerState(); } catch (err) {}
       if (st !== 1) switchLive(liveIdx + 1, false);
     }, 10000);
-    switchLive(liveIdx, false); /* boot: probe from the random start */
-    setInterval(function () { switchLive(liveIdx + 1, false); }, GE_XMAS_LIVE_ROTATE_MS);
+    switchLive(liveIdx, false); /* boot: probe from the clock-synced start */
+    /* SYNC-2026-12-07: re-check the clock every 10s; when the 5-minute block
+       rolls over, every client switches to the same next stream together.
+       A client that fell back past a dead stream re-syncs at the next block. */
+    var lastClockIdx = liveIdx;
+    setInterval(function () { var ci = clockLiveIdx(); if (ci !== lastClockIdx) { lastClockIdx = ci; switchLive(ci, false); } }, 10000);
     /* Test hook (harmless in production): lets the verifier drive rotation. */
     window.__geXmasLive = {
       list: GE_XMAS_LIVE,
