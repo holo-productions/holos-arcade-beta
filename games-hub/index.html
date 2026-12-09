@@ -24732,6 +24732,31 @@ function renderTesterAuth(){
     } catch(e){}
     return '';
   }
+  /* INVITE-CLAIM-2026-12-08 (Dylan fix, Holo 2026-12-08 "Fix"): claim
+     an invite code in /inviteCodes. Any signed-in user may claim an
+     'available' code (rules: status -> 'claimed', claimedBy = own
+     uid, claimedAt = number, forEmail must match when set). PATCH,
+     not PUT, so the code's other fields (e.g. forEmail) survive.
+     Returns a promise of true/false — a denied claim is benign
+     when the code is 'shared' (the /users write is the deciding
+     step), so callers must not treat false as fatal on its own. */
+  function claimInviteCode(rec, code){
+    try {
+      if(!rec || !rec.uid || !rec.idToken || !code || typeof fetch !== 'function') return Promise.resolve(false);
+      return fetch(FB_RTDB + '/inviteCodes/' + encodeURIComponent(String(code)) + '.json?auth=' + encodeURIComponent(rec.idToken), { method:'PATCH', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ status:'claimed', claimedBy:rec.uid, claimedAt:Date.now() }) }).then(function(r){ return !!r.ok; }).catch(function(){ return false; });
+    } catch(e){ return Promise.resolve(false); }
+  }
+  /* INVITE-CLAIM-2026-12-08: roll back a just-created Auth account
+     (accounts:delete with the fresh idToken). Used only when the
+     /users record did not land, so no half-finished account is
+     left behind. Fail-open: a failed delete still reports the
+     registration error — the orphan would need owner cleanup. */
+  function deleteAuthAccount(idToken){
+    try {
+      if(!idToken || typeof fetch !== 'function') return Promise.resolve(false);
+      return postJSON('https://identitytoolkit.googleapis.com/v1/accounts:delete?key=' + FB_API_KEY, { idToken:idToken }).then(function(r){ return !!(r && r.ok); }).catch(function(){ return false; });
+    } catch(e){ return Promise.resolve(false); }
+  }
   window.betaSignUpAsync = function(email, password, username, inviteCode, dob){
     if(!email || !password || typeof fetch !== 'function') return Promise.resolve({ ok:false, code:'NETWORK', error:betaFriendlyError('') });
     return doSignUp(email, password, username).then(function(r){
@@ -24746,17 +24771,36 @@ function renderTesterAuth(){
         var ownerRole = '';
         try { if((typeof isOwnerMode === 'function' && isOwnerMode()) && isOwnerUid(rec.uid)) ownerRole = 'owner'; } catch(e){}
         if(ownerRole) patch.role = ownerRole;
-        return patchUser(rec, patch).then(function(){
-          return checkDeviceCap(rec).then(function(cap){
-            if(cap && cap.allowed === false){
-              clearLocalAuth();
-              return { ok:false, code:'DEVICE_LIMIT', deviceLimit:true, error:'This account is already signed in on 5 devices. Contact Holo if you need another one.' };
+        /* INVITE-CLAIM-2026-12-08 (Dylan fix): claim the code BEFORE
+           writing /users/$uid, and CHECK that the write landed. The
+           RTDB rules only let a new /users record be created when
+           its inviteCode is 'shared' or claimed by this uid — the
+           old code never claimed, so an 'available' code left the
+           write denied while the Auth account already existed
+           (half-finished account, Dylan Dec 7). If the write
+           fails, the just-created Auth account is deleted again
+           and registration stops with a clear error — no account
+           is left behind, and the tester can retry with the
+           right code. */
+        return claimInviteCode(rec, notedCode).then(function(){
+          return patchUser(rec, patch).then(function(patchOk){
+            if(!patchOk){
+              return deleteAuthAccount(rec.idToken).then(function(){
+                try { clearLocalAuth(); } catch(e){}
+                return { ok:false, code:'INVITE_CODE', error:'That invite code did not go through, agent — it may already be used, or the connection dropped. No account was created. Check the code Holo gave you and try again.' };
+              });
             }
-            writeUsernameIndex(rec, username);
-            writeDevice(rec, 'register');
-            sendVerify(rec.idToken).then(function(v){ if(!v || !v.sent) betaAuthNotice(betaAuthErrorText('')); });
-            pushFeedback();
-            return { ok:true, uid:rec.uid, email:email, username:String(username || ''), inviteCode:notedCode, role:ownerRole, emailVerified:false, needsReverify:false };
+            return checkDeviceCap(rec).then(function(cap){
+              if(cap && cap.allowed === false){
+                clearLocalAuth();
+                return { ok:false, code:'DEVICE_LIMIT', deviceLimit:true, error:'This account is already signed in on 5 devices. Contact Holo if you need another one.' };
+              }
+              writeUsernameIndex(rec, username);
+              writeDevice(rec, 'register');
+              sendVerify(rec.idToken).then(function(v){ if(!v || !v.sent) betaAuthNotice(betaAuthErrorText('')); });
+              pushFeedback();
+              return { ok:true, uid:rec.uid, email:email, username:String(username || ''), inviteCode:notedCode, role:ownerRole, emailVerified:false, needsReverify:false };
+            });
           });
         });
       }
