@@ -588,7 +588,11 @@ input[type="text"],textarea{border-color:#2fbf71;background:#0b2239}
 /* WORDCHAIN-CHRISTMAS-2026-12-01: the live list is replaced VERBATIM by the Christmas list
    (163 words). It is the solo CPU's pick pool AND the Christmas
    dictionary validateWord() checks human words against, so both
-   modes play Christmas words only. */
+   modes play Christmas words only.
+   LEARNING-AUDIT-FIX-2026-12-16: WORD_LIST is the sole dictionary for
+   human, duel, and CPU words alike. Do not add non-words or hyphenated /
+   multi-word compounds to it: validateWord() rejects anything not listed
+   here, and cpuMove() runs every candidate through validateWord(). */
 var WORD_LIST = ["angel","advent","antler","aurora","bells","blitzen","bauble","blizzard","berry","bough","biscuit","baking","candy","cane","cocoa","carol","carols","chimney","christmas","comet","cupid","cracker","cranberry","cookie","candle","candles","chestnut","cider","claus","dancer","dasher","donner","december","decoration","decorations","doll","drum","dreidel","elf","elves","eggnog","evergreen","eve","frosty","frost","fireplace","fruitcake","fudge","fir","fairy","festival","feast","gift","gifts","gingerbread","garland","ginger","gnome","gold","glitter","glow","goose","greeting","holly","hearth","hope","hymn","hat","icicle","ice","icing","ivy","jingle","jolly","joy","jesus","krampus","kringle","kindling","lights","lantern","log","love","merry","mistletoe","manger","miracle","magic","midnight","mince","music","mitten","mittens","myrrh","noel","nutcracker","north","night","nutmeg","nativity","naughty","nice","ornament","ornaments","present","presents","pine","pudding","prancer","peace","plum","poinsettia","party","partridge","peppermint","reindeer","rudolph","ribbon","roast","robin","santa","sleigh","snow","snowman","snowflake","star","stocking","sparkle","sugar","sled","season","snowy","starlight","song","songs","sing","spirit","stockings","sleighbells","tree","tinsel","twinkle","turkey","toy","toys","tidings","tradition","vixen","velvet","wreath","winter","wonderland","wish","white","wise","wrapping","wassail","box","xmas","yule","yuletide","year","sweater"];
 var SCORE_KEY = "word-chain-christmas-scores"; /* WORDCHAIN-CHRISTMAS-2026-12-01: Christmas scores live apart from the base game's scores */
 var GAME_ID = "word-chain-christmas"; /* WORDCHAIN-CHRISTMAS-2026-12-01: feedback from this variant is tagged Christmas */
@@ -824,8 +828,12 @@ function cpuMove() {
   var i;
   for (i = 0; i < WORD_LIST.length; i++) {
     var w = WORD_LIST[i];
-    if (usedWords[w]) { continue; }
-    if (need && w.charAt(0) !== need) { continue; }
+    /* LEARNING-AUDIT-FIX-2026-12-16: the CPU may only play a word that
+       passes the exact validation a human/duel word must pass — listed in
+       WORD_LIST, letters-only, 3+ letters, not already used, and starting
+       with the required chain letter. If no candidate passes, the branch
+       below loses the round gracefully instead of playing a bad word. */
+    if (!validateWord(w, chain, usedWords).ok) { continue; }
     candidates.push(w);
   }
   if (candidates.length === 0) {
@@ -1003,8 +1011,8 @@ if (christmasOwnerGate()) { updateScoreboard(); restartRound(true); }
      challenger's pop-up pick, default Normal). FIRST = ACCEPTER (Pool /
      Bowling / Cribbage pattern): the challenged player moves first — they
      give the first word. There is no starting word in the file: the first
-     player may play ANY word (3+ letters), and the chain rule starts from
-     its last letter.
+     player may play any word from WORD_LIST (3+ letters, checked by
+     validateWord()), and the chain rule starts from its last letter.
    - Accept is game-side (Battleship pattern): the accepter's client
      generates the initial state (empty chain, Player 1 = accepter to move)
      and PATCHes status to 'playing'. No server dealing needed.
