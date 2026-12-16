@@ -866,8 +866,15 @@ a{color:var(--ha-cyan)}
         hint:"Say the counting song: …"+(s-1>0?s-1+", ":"")+s+", then the next one!" };
     }
     var x=rnd(2,9), y=x+rnd(1,6);
+    /* EDU-FIX-2026-12-16 (Batch 2, E-MM-3): distractors must stay below the
+       answer y (was y+1, bigger than the keyed answer). Prefer numbers below
+       x, then numbers between x and y; 0 only for 2 vs 3. */
+    var bigDs=[];
+    for(var bv=x-1; bv>=1 && bigDs.length<2; bv--){ bigDs.push(bv); }
+    for(var bw=y-1; bw>x && bigDs.length<2; bw--){ if(bigDs.indexOf(bw)===-1) bigDs.push(bw); }
+    if(bigDs.length<2) bigDs.push(0);
     return { topic:"Bigger Number", text:"Which number is bigger: "+x+" or "+y+"?", sub:"",
-      visual:"", choices: shuffle([x,y, y+1, Math.max(1,x-1)]).filter(function(v,i,a){return a.indexOf(v)===i;}).slice(0,4), answer:y,
+      visual:"", choices: shuffle([x,y].concat(bigDs)), answer:y,
       hint:"The number you reach later when counting is the bigger one." };
   }
 
@@ -1027,10 +1034,19 @@ a{color:var(--ha-cyan)}
     }
     if(kind==="circle"){
       var r2=pick([2,3,5,7,10]), area=Math.round(3.14*r2*r2*100)/100;
-      var areaInt = (r2===7)?154:Math.round(area);
-      return { topic:"Geometry · Circles", text:"A circle has radius "+r2+". Using π ≈ 3.14, what is its area?", sub:"Area = π × r²", visual:"",
-        choices: shuffle([areaInt, Math.round(2*3.14*r2), r2*r2, areaInt+ (r2*2)]).filter(function(v,i,a){return a.indexOf(v)===i;}).slice(0,4), answer:areaInt,
-        hint:"Square the radius first ("+r2+"² = "+(r2*r2)+"), then multiply by 3.14." };
+      var areaInt = Math.round(area);
+      /* EDU-FIX-2026-12-16 (Batch 2, E-MM-1/2): at r=2 the circumference
+         distractor equals the area (both 12.56, both round to 13) — dedupe
+         and pad back to 4 options; question now says to round. */
+      var circleChoices=[areaInt, Math.round(2*3.14*r2), r2*r2, areaInt+(r2*2)]
+        .filter(function(v,i,a){return a.indexOf(v)===i;});
+      for(var ck=1; circleChoices.length<4 && ck<50; ck++){
+        var cand=areaInt+r2*ck;
+        if(circleChoices.indexOf(cand)===-1) circleChoices.push(cand);
+      }
+      return { topic:"Geometry · Circles", text:"A circle has radius "+r2+". Using π ≈ 3.14, what is its area, rounded to the nearest whole number?", sub:"Area = π × r² — round your answer to the nearest whole number.", visual:"",
+        choices: shuffle(circleChoices), answer:areaInt,
+        hint:"Square the radius first ("+r2+"² = "+(r2*r2)+"), then multiply by 3.14: 3.14 × "+(r2*r2)+" = "+area+", which rounds to "+areaInt+"." };
     }
     if(kind==="vol"){
       var L=rnd(3,10), W=rnd(3,9), H=rnd(2,8);
