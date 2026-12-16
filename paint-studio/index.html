@@ -526,5 +526,260 @@ applySettings();renderGallery();
   document.body.appendChild(a);
 }catch(e){}})();
 </script>
+
+<!-- CREATIVE-CHALLENGE-2026-12-16: optional prompt goals + copy-the-picture, free default -->
+<style>
+#psChal{background:rgba(20,16,60,.96);color:#fff;border:2px solid rgba(255,255,255,.45);border-radius:14px;margin:10px 0;font:600 14px system-ui,sans-serif;overflow:hidden}
+#psChalHead{width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;background:none;border:0;color:#fff;font:800 15px system-ui,sans-serif;padding:11px 14px;cursor:pointer;min-height:48px;text-align:left}
+#psChalBody{padding:0 14px 14px}
+#psChal.ps-collapsed #psChalBody{display:none}
+.ps-row{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.ps-btn{flex:1 1 22%;min-height:42px;border-radius:10px;border:2px solid rgba(255,255,255,.4);background:rgba(255,255,255,.1);color:#fff;font:800 13px system-ui,sans-serif;cursor:pointer;padding:6px}
+.ps-btn.ps-on{background:#ffd43b;color:#140b33;border-color:#fff}
+.ps-btn.ps-locked,[data-stamp].ps-locked{opacity:.55}
+.ps-check{list-style:none;margin:8px 0;padding:0}
+.ps-check li{padding:5px 8px;border-radius:8px;background:rgba(255,255,255,.08);margin:4px 0}
+.ps-check li.ps-done{background:rgba(52,211,153,.3)}
+.ps-note{font-size:12px;opacity:.88;line-height:1.45;margin:6px 0}
+.ps-stars{font-size:19px;letter-spacing:2px}
+.sw{position:relative}
+.sw .ps-lock{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:13px;text-shadow:0 1px 3px #000;pointer-events:none}
+#psGuide{position:absolute;pointer-events:none;z-index:3}
+</style>
+<script>
+(function(){
+"use strict";
+var KEY='paint-challenge-v1';
+var PROMPTS=[
+ {id:'garden',name:'🌻 Garden Party',items:[
+   {label:'Use 3+ colours',test:function(u){return u.colours.length>=3;}},
+   {label:'Use the Fill bucket',test:function(u){return u.tools.indexOf('fill')>-1;}},
+   {label:'Stamp a Flower',test:function(u){return u.stamps.indexOf('flower')>-1;}},
+   {label:'Use the Brush too',test:function(u){return u.tools.indexOf('brush')>-1;}}]},
+ {id:'duck',name:'🦆 Duck Adventure',items:[
+   {label:'Use 3+ colours',test:function(u){return u.colours.length>=3;}},
+   {label:'Stamp a Duck',test:function(u){return u.stamps.indexOf('duck')>-1;}},
+   {label:'Paint with a sky blue',test:function(u){return u.colours.some(function(c){return c==='#38bdf8'||c==='#22d3ee';});}},
+   {label:'Use the Brush',test:function(u){return u.tools.indexOf('brush')>-1;}}]},
+ {id:'night',name:'🌙 Starry Night',items:[
+   {label:'Use 4+ colours',test:function(u){return u.colours.length>=4;}},
+   {label:'Stamp a Star',test:function(u){return u.stamps.indexOf('star')>-1;}},
+   {label:'Use the Fill bucket',test:function(u){return u.tools.indexOf('fill')>-1;}},
+   {label:'Paint with a dark colour',test:function(u){return u.colours.some(function(c){return ['#334155','#000000','#6d28d9'].indexOf(c)>-1;});}}]},
+ {id:'cat',name:'🐱 Cozy Cat',items:[
+   {label:'Use 3+ colours',test:function(u){return u.colours.length>=3;}},
+   {label:'Stamp a Cat',test:function(u){return u.stamps.indexOf('cat')>-1;}},
+   {label:'Use 2+ tools',test:function(u){return u.tools.length>=2;}},
+   {label:'Use the Eraser for a highlight',test:function(u){return u.tools.indexOf('eraser')>-1;}}]}
+];
+var TARGETS=[
+ {id:'sun',name:'☀️ Sun',stars:0},
+ {id:'house',name:'🏠 House',stars:3},
+ {id:'rocket',name:'🚀 Rocket',stars:6},
+ {id:'fish',name:'🐠 Fish',stars:9}
+];
+var STAMP_LOCKS={heart:3,dog:6};
+var SWATCH_LOCKS={'#a3e635':2,'#6d28d9':5,'#000000':8};
+var st={mode:'free',prompt:'garden',target:'sun',bests:{},copyBest:{},collapsed:false,showGuide:true};
+try{var s=JSON.parse(localStorage.getItem(KEY)||'null');if(s)st=Object.assign(st,s);}catch(e){}
+var usage={colours:[],tools:[],stamps:[]};
+function save(){try{localStorage.setItem(KEY,JSON.stringify(st));}catch(e){}}
+function total(){return Object.keys(st.bests).reduce(function(a,k){return a+(st.bests[k]||0);},0);}
+function prompt(){return PROMPTS.filter(function(p){return p.id===st.prompt;})[0]||PROMPTS[0];}
+function starsFor(done,n){var r=n?done/n:0;return r>=1?3:r>=0.75?2:r>=0.5?1:0;}
+var home=document.getElementById('homePanel');
+if(home){
+  var row=document.createElement('div');row.className='row';row.id='psHomeRow';
+  row.innerHTML='<label>Challenge</label>'+
+    '<button type="button" data-psmode="free">🎨 Free<small>paint anything</small></button>'+
+    '<button type="button" data-psmode="challenge">🏆 Challenge<small>optional goals</small></button>';
+  var note=document.createElement('p');note.className='note';
+  note.textContent='Challenge is optional — free painting is the default. Practice earns no coins; challenge stars only unlock stamps, colours and guides.';
+  home.appendChild(row);home.appendChild(note);
+  row.querySelectorAll('[data-psmode]').forEach(function(b){
+    b.onclick=function(){setMode(b.getAttribute('data-psmode'));};
+  });
+}
+function setMode(m){st.mode=m;if(m==='challenge')resetUsage();save();render();}
+var canvas=document.getElementById('art');
+var panel=document.createElement('div');panel.id='psChal';
+panel.innerHTML=
+ '<button id="psChalHead" type="button"><span>🏆 Challenge <small>(optional)</small></span><span id="psHeadStars">⭐ 0</span><span id="psChev">▾</span></button>'+
+ '<div id="psChalBody">'+
+ '<div class="ps-row"><button class="ps-btn" id="psFree" type="button">🎨 Free</button>'+
+ '<button class="ps-btn" id="psMode" type="button">🏆 Challenge</button></div>'+
+ '<p class="ps-note">Free is the default sandbox. Practice earns no coins; stars unlock stamps, palette colours and copy guides.</p>'+
+ '<div id="psPlay">'+
+ '<div class="ps-row"><button class="ps-btn ps-on" id="psTabPrompt" type="button">🎯 Prompt goals</button>'+'<button class="ps-btn" id="psTabCopy" type="button">🖼️ Copy the picture</button></div>'+'<div id="psSecPrompt"><div class="ps-row" id="psPrompts"></div>'+
+ '<div class="ps-stars" id="psStars"></div><ul class="ps-check" id="psCheck"></ul>'+
+ '<div class="ps-row"><button class="ps-btn" id="psFinish" type="button" style="background:#34d399;color:#06281c">✔ Finish prompt</button>'+
+ '<button class="ps-btn" id="psReset" type="button">↺ New attempt</button></div>'+
+ '<p class="ps-note" id="psMsg" role="status"></p></div>'+'<div id="psSecCopy" style="display:none">'+
+ '<b>Copy the picture</b> — paint inside the dashed guide, then score it. Beat your best!<div class="ps-row" id="psTargets"></div>'+
+ '<label class="ps-note"><input type="checkbox" id="psShowGuide"> Show guide</label>'+
+ '<div class="ps-row"><button class="ps-btn" id="psScore" type="button" style="background:#38bdf8;color:#06283d">🎯 Score my copy</button></div>'+
+ '<p class="ps-note" id="psCopyMsg" role="status"></p>'+
+ '</div><p class="ps-note"><b>Unlocks</b> (total ⭐): 🔒 Heart stamp 3⭐ · Dog stamp 6⭐ · lime colour 2⭐ · deep purple 5⭐ · black 8⭐ · House guide 3⭐ · Rocket 6⭐ · Fish 9⭐</p>'+
+ '</div></div>';
+canvas.parentNode.insertBefore(panel,canvas);
+var guide=document.createElement('canvas');guide.id='psGuide';guide.width=800;guide.height=600;
+canvas.parentNode.style.position='relative';
+canvas.parentNode.appendChild(guide);
+function shapePath(ctx,id){
+  ctx.beginPath();
+  if(id==='sun'){ctx.arc(400,280,140,0,Math.PI*2);}
+  else if(id==='house'){ctx.rect(250,300,300,220);ctx.moveTo(220,300);ctx.lineTo(400,160);ctx.lineTo(580,300);ctx.closePath();}
+  else if(id==='rocket'){ctx.ellipse(400,290,95,190,0,0,Math.PI*2);ctx.moveTo(315,430);ctx.lineTo(240,540);ctx.lineTo(330,520);ctx.closePath();ctx.moveTo(485,430);ctx.lineTo(560,540);ctx.lineTo(470,520);ctx.closePath();}
+  else{ctx.ellipse(370,300,190,105,0,0,Math.PI*2);ctx.moveTo(540,300);ctx.lineTo(680,200);ctx.lineTo(680,400);ctx.closePath();}
+}
+function drawGuide(){
+  var ctx=guide.getContext('2d');ctx.clearRect(0,0,800,600);
+  var show=st.mode==='challenge'&&st.showGuide;
+  guide.style.display=show?'':'none';if(!show)return;
+  guide.style.left=(canvas.offsetLeft+canvas.clientLeft)+'px';guide.style.top=(canvas.offsetTop+canvas.clientTop)+'px';
+  guide.style.width=canvas.clientWidth+'px';guide.style.height=canvas.clientHeight+'px';
+  ctx.save();ctx.strokeStyle='rgba(255,93,162,.9)';ctx.lineWidth=5;ctx.setLineDash([16,12]);
+  shapePath(ctx,st.target);ctx.stroke();ctx.restore();
+}
+window.addEventListener('resize',drawGuide);
+function scoreCopy(){
+  var mask=document.createElement('canvas');mask.width=800;mask.height=600;
+  var mctx=mask.getContext('2d');mctx.fillStyle='#000';shapePath(mctx,st.target);mctx.fill();
+  var md=mctx.getImageData(0,0,800,600).data;
+  var cd=canvas.getContext('2d').getImageData(0,0,800,600).data;
+  var inTot=0,inHit=0,outTot=0,outHit=0;
+  for(var y=4;y<600;y+=8)for(var x=4;x<800;x+=8){
+    var i=(y*800+x)*4;
+    var painted=Math.min(cd[i],cd[i+1],cd[i+2])<185;
+    if(md[i+3]>0){inTot++;if(painted)inHit++;}
+    else{outTot++;if(painted)outHit++;}
+  }
+  var coverage=inTot?inHit/inTot:0,spill=outTot?outHit/outTot:0;
+  var pct=Math.max(0,Math.min(100,Math.round(coverage*100-spill*50)));
+  return {pct:pct,coverage:Math.round(coverage*100),spill:Math.round(spill*100)};
+}
+function currentColour(){
+  var on=document.querySelector('.sw.active');
+  if(on)return (on.getAttribute('aria-label')||'').replace('Colour ','').toLowerCase();
+  var c=document.getElementById('customColour');return c?c.value.toLowerCase():'';
+}
+function record(){
+  var toolEl=document.querySelector('[data-tool].active');
+  var tool=toolEl?toolEl.dataset.tool:'brush';
+  var stampEl=document.querySelector('[data-stamp].active');
+  var colour=currentColour();
+  if(usage.tools.indexOf(tool)<0)usage.tools.push(tool);
+  if(tool==='stamp'&&stampEl&&usage.stamps.indexOf(stampEl.dataset.stamp)<0)usage.stamps.push(stampEl.dataset.stamp);
+  if(tool!=='eraser'&&colour&&usage.colours.indexOf(colour)<0)usage.colours.push(colour);
+  renderCheck();
+}
+canvas.addEventListener('mousedown',function(){setTimeout(record,0);});
+canvas.addEventListener('touchstart',function(){setTimeout(record,0);},{passive:true});
+function resetUsage(){usage={colours:[],tools:[],stamps:[]};}
+function markLocks(){
+  document.querySelectorAll('[data-stamp]').forEach(function(b){
+    var need=STAMP_LOCKS[b.dataset.stamp],locked=need&&total()<need;
+    b.classList.toggle('ps-locked',!!locked);
+    b.dataset.psLock=locked?String(need):'';
+    var tag=b.querySelector('.ps-stamp-lock');
+    if(locked&&!tag){tag=document.createElement('span');tag.className='ps-stamp-lock';tag.textContent=' 🔒'+need+'⭐';b.appendChild(tag);}
+    if(!locked&&tag)tag.remove();
+  });
+  document.querySelectorAll('.sw').forEach(function(b){
+    var c=(b.getAttribute('aria-label')||'').replace('Colour ','').toLowerCase();
+    var need=SWATCH_LOCKS[c],locked=need&&total()<need;
+    b.dataset.psLock=locked?String(need):'';
+    b.style.opacity=locked?'.45':'';
+    var tag=b.querySelector('.ps-lock');
+    if(locked&&!tag){tag=document.createElement('span');tag.className='ps-lock';tag.textContent='🔒';b.appendChild(tag);}
+    if(!locked&&tag)tag.remove();
+  });
+}
+document.addEventListener('click',function(e){
+  var el=e.target.closest?e.target.closest('[data-stamp].ps-locked,.sw[data-ps-lock]'):null;
+  if(!el||!el.dataset.psLock)return;
+  e.preventDefault();e.stopPropagation();
+  var m=document.getElementById('psMsg');if(m)m.textContent='🔒 Locked — earn '+el.dataset.psLock+' total ⭐ from prompt challenges to unlock it.';
+},true);
+var swEl=document.getElementById('swatches');
+if(swEl)new MutationObserver(function(){markLocks();}).observe(swEl,{childList:true});
+var promptsEl=document.getElementById('psPrompts'),targetsEl=document.getElementById('psTargets');
+PROMPTS.forEach(function(p){
+  var b=document.createElement('button');b.type='button';b.className='ps-btn';b.dataset.prompt=p.id;
+  b.onclick=function(){st.prompt=p.id;st.mode='challenge';resetUsage();save();render();};
+  promptsEl.appendChild(b);
+});
+TARGETS.forEach(function(t){
+  var b=document.createElement('button');b.type='button';b.className='ps-btn';b.dataset.target=t.id;
+  b.onclick=function(){
+    if(total()<t.stars){document.getElementById('psCopyMsg').textContent='🔒 '+t.name+' guide unlocks at '+t.stars+' total ⭐.';return;}
+    st.target=t.id;st.mode='challenge';save();render();
+  };
+  targetsEl.appendChild(b);
+});
+function results(){return prompt().items.map(function(it){return{label:it.label,done:!!it.test(usage)};});}
+function renderCheck(){
+  var r=results(),done=r.filter(function(x){return x.done;}).length,s3=starsFor(done,r.length);
+  var el=document.getElementById('psCheck');if(!el)return;
+  document.getElementById('psStars').textContent='⭐'.repeat(s3)+'☆'.repeat(3-s3)+'  '+done+'/'+r.length+' goals';
+  el.innerHTML=r.map(function(x){return '<li class="'+(x.done?'ps-done':'')+'">'+(x.done?'✅':'⬜')+' '+x.label+'</li>';}).join('');
+}
+function render(){
+  panel.classList.toggle('ps-collapsed',!!st.collapsed);
+  document.getElementById('psChev').textContent=st.collapsed?'▸':'▾';
+  document.getElementById('psHeadStars').textContent='⭐ '+total();
+  document.getElementById('psFree').classList.toggle('ps-on',st.mode==='free');
+  document.getElementById('psMode').classList.toggle('ps-on',st.mode==='challenge');
+  document.getElementById('psPlay').style.display=st.mode==='challenge'?'':'none';
+  document.querySelectorAll('[data-psmode]').forEach(function(b){
+    b.classList.toggle('active',b.getAttribute('data-psmode')===st.mode);});
+  Array.prototype.forEach.call(promptsEl.children,function(b){
+    var p=PROMPTS.filter(function(x){return x.id===b.dataset.prompt;})[0];
+    b.classList.toggle('ps-on',st.prompt===p.id);
+    b.textContent=p.name+(st.bests[p.id]?' '+'⭐'.repeat(st.bests[p.id]):'');
+  });
+  Array.prototype.forEach.call(targetsEl.children,function(b){
+    var t=TARGETS.filter(function(x){return x.id===b.dataset.target;})[0];
+    b.classList.toggle('ps-on',st.target===t.id);
+    b.classList.toggle('ps-locked',total()<t.stars);
+    b.textContent=(total()<t.stars?'🔒 ':'')+t.name+(t.stars?' '+t.stars+'⭐':'')+(st.copyBest[t.id]?' · best '+st.copyBest[t.id]+'%':'');
+  });
+  document.getElementById('psShowGuide').checked=!!st.showGuide;
+  renderCheck();markLocks();drawGuide();
+}
+document.getElementById('psChalHead').onclick=function(){st.collapsed=!st.collapsed;save();render();};
+document.getElementById('psFree').onclick=function(){setMode('free');};
+document.getElementById('psMode').onclick=function(){setMode('challenge');};
+document.getElementById('psReset').onclick=function(){resetUsage();renderCheck();
+  document.getElementById('psMsg').textContent='New attempt — goals reset (your canvas is untouched).';};
+document.getElementById('psShowGuide').onchange=function(e){st.showGuide=e.target.checked;save();drawGuide();};
+document.getElementById('psFinish').onclick=function(){
+  var r=results(),done=r.filter(function(x){return x.done;}).length,s3=starsFor(done,r.length);
+  var msg=document.getElementById('psMsg');
+  if(s3<1){msg.textContent='Hit at least 2 of 4 goals to earn a star — you have '+done+'.';return;}
+  var prev=st.bests[st.prompt]||0;if(s3>prev)st.bests[st.prompt]=s3;
+  save();render();
+  msg.textContent='🎉 '+prompt().name+': '+'⭐'.repeat(s3)+' ('+done+'/'+r.length+')'+(s3>prev?' — new best!':' — best kept.');
+};
+document.getElementById('psScore').onclick=function(){
+  var r=scoreCopy(),hasPrev=st.target in st.copyBest,prev=st.copyBest[st.target]||0,beat=!hasPrev||r.pct>prev;
+  if(beat)st.copyBest[st.target]=r.pct;
+  save();render();
+  document.getElementById('psCopyMsg').textContent='🎯 Match '+r.pct+'% (filled '+r.coverage+'% of the shape, '+r.spill+'% painted outside). Best: '+(st.copyBest[st.target]||0)+'%'+(beat&&hasPrev?' — new best, you beat it! 🎉':beat?' — first score saved!':hasPrev?' — beat '+prev+'% next time!':' — paint inside the guide, then score again!');
+};
+function psTab(copy){
+  document.getElementById('psSecPrompt').style.display=copy?'none':'';
+  document.getElementById('psSecCopy').style.display=copy?'':'none';
+  document.getElementById('psTabPrompt').classList.toggle('ps-on',!copy);
+  document.getElementById('psTabCopy').classList.toggle('ps-on',copy);
+}
+document.getElementById('psTabPrompt').onclick=function(){psTab(false);};
+document.getElementById('psTabCopy').onclick=function(){psTab(true);};
+setInterval(drawGuide,1500);
+render();
+window.__psChallenge={scoreCopy:scoreCopy,results:results,total:total,usage:function(){return usage;},state:function(){return st;}};
+})();
+</script>
+
 </body>
 </html>
