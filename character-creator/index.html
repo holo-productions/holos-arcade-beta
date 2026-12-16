@@ -949,5 +949,168 @@ buildAll(); render(); renderSaved(); renderArtThumbs();
   var rulesBtn=document.getElementById('rulesBtn'); if(rulesBtn){ rulesBtn.addEventListener('click',function(){ openModal('rulesModal') }); }
 })();
 </script>
+
+<!-- CREATIVE-CHALLENGE-2026-12-16: optional theme challenges, free-create default -->
+<style>
+#ccChal{position:fixed;right:10px;bottom:10px;z-index:9995;width:min(330px,94vw);background:rgba(20,16,60,.96);color:#fff;border:2px solid rgba(255,255,255,.45);border-radius:16px;box-shadow:0 8px 28px rgba(0,0,0,.45);font:600 14px system-ui,sans-serif;overflow:hidden}
+#ccChalHead{width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;background:none;border:0;color:#fff;font:800 15px system-ui,sans-serif;padding:12px 14px;cursor:pointer;min-height:48px;text-align:left}
+#ccChalBody{padding:0 14px 14px;max-height:min(62dvh,520px);overflow-y:auto}
+#ccChal.cc-collapsed #ccChalBody{display:none}
+.cc-row{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.cc-btn{flex:1;min-height:44px;border-radius:10px;border:2px solid rgba(255,255,255,.4);background:rgba(255,255,255,.1);color:#fff;font:800 13px system-ui,sans-serif;cursor:pointer;padding:6px}
+.cc-btn.cc-on{background:#ffd43b;color:#140b33;border-color:#fff}
+.cc-card{flex:1 1 44%}
+.cc-check{list-style:none;margin:8px 0;padding:0}
+.cc-check li{padding:5px 8px;border-radius:8px;background:rgba(255,255,255,.08);margin:4px 0}
+.cc-check li.cc-done{background:rgba(52,211,153,.3)}
+.cc-note{font-size:12px;opacity:.85;line-height:1.45;margin:6px 0}
+.cc-stars{font-size:20px;letter-spacing:2px}
+.opt .cc-lock{position:absolute;top:-8px;left:-6px;background:#140b33;color:#ffd43b;font-size:11px;font-weight:900;padding:2px 7px;border-radius:999px;z-index:2}
+.opt.cc-locked{opacity:.55;filter:grayscale(.6)}
+</style>
+<div id="ccChal" class="cc-collapsed" aria-label="Challenge panel">
+  <button id="ccChalHead" type="button"><span>🏆 Challenge <small>(optional)</small></span><span id="ccHeadStars">⭐ 0</span><span id="ccChev">▸</span></button>
+  <div id="ccChalBody">
+    <div class="cc-row" role="group" aria-label="Mode">
+      <button class="cc-btn" id="ccFree" type="button">🎨 Free create</button>
+      <button class="cc-btn" id="ccMode" type="button">🏆 Challenge</button>
+    </div>
+    <p class="cc-note">Free create is the sandbox — no goals, just make someone. Challenge is optional. Practice / free create earns no coins; stars here only unlock bits below.</p>
+    <div id="ccPlay">
+      <div class="cc-row" id="ccCards"></div>
+      <div class="cc-stars" id="ccStars" aria-label="Stars for this look"></div>
+      <ul class="cc-check" id="ccCheck"></ul>
+      <button class="cc-btn" id="ccFinish" type="button" style="width:100%;background:#34d399;color:#06281c">✔ Finish challenge</button>
+      <p class="cc-note" id="ccMsg" role="status"></p>
+      <p class="cc-note"><b>Unlocks</b> (total ⭐ across cards):<br><span id="ccUnlocks"></span></p>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+"use strict";
+var KEY='cc-challenge-v1';
+var CARDS=[
+ {id:'beach',name:'🏖️ Beach Day',items:[
+   {label:'Outfit: Tee & jeans or Overalls',grid:'outfitGrid',any:['Tee & jeans','Overalls']},
+   {label:'Hat: Cap or Flower',grid:'hatGrid',any:['Cap','Flower']},
+   {label:'Buddy: Rubber duck',grid:'propGrid',any:['Rubber duck']},
+   {label:'Background: Sky day or Sunset',grid:'bgGrid',any:['Sky day','Sunset']},
+   {label:'Effect: Bubbles or Sparkles',grid:'effectGrid',any:['Bubbles','Sparkles']}]},
+ {id:'fancy',name:'✨ Fancy Night',items:[
+   {label:'Outfit: Twirly dress',grid:'outfitGrid',any:['Twirly dress']},
+   {label:'Hat: Flower or Party hat',grid:'hatGrid',any:['Flower','Party hat']},
+   {label:'Buddy: Tiny cat or Plant pal',grid:'propGrid',any:['Tiny cat','Plant pal']},
+   {label:'Background: Lilac or Peachy',grid:'bgGrid',any:['Lilac','Peachy']},
+   {label:'Frame: Classic or Bubbly',grid:'frameGrid',any:['Classic','Bubbly']}]},
+ {id:'spooky',name:'👻 Spooky',items:[
+   {label:'Outfit: Pyjamas or Cosy hoodie',grid:'outfitGrid',any:['Pyjamas','Cosy hoodie']},
+   {label:'Hat: Cat ears',grid:'hatGrid',any:['Cat ears']},
+   {label:'Eyes: Sleepy',grid:'eyesGrid',any:['Sleepy']},
+   {label:'Mouth: Ooh!',grid:'mouthGrid',any:['Ooh!']},
+   {label:'Hair colour: Snow or Black',grid:'hairColorGrid',any:['Snow','Black']}]},
+ {id:'job',name:'🧰 Dream Job',items:[
+   {label:'Outfit: Overalls or Tee & jeans',grid:'outfitGrid',any:['Overalls','Tee & jeans']},
+   {label:'Hat: Cap or Beanie',grid:'hatGrid',any:['Cap','Beanie']},
+   {label:'Buddy: Plant pal or Tiny cat',grid:'propGrid',any:['Plant pal','Tiny cat']},
+   {label:'Background: Minty or Sky day',grid:'bgGrid',any:['Minty','Sky day']},
+   {label:'Mouth: Smile or Big grin',grid:'mouthGrid',any:['Smile','Big grin']}]}
+];
+var LOCKS=[
+ {grid:'outfitGrid',name:'Hero cape',stars:2},
+ {grid:'propGrid',name:'Star wand',stars:4},
+ {grid:'frameGrid',name:'Star frame',stars:6},
+ {grid:'hatGrid',name:'Crown',stars:8},
+ {grid:'outfitGrid',name:'Dino onesie',stars:10},
+ {grid:'bgGrid',name:'Rainbow',stars:10}
+];
+var st={mode:'free',card:'beach',bests:{},collapsed:true};
+try{var s=JSON.parse(localStorage.getItem(KEY)||'null');if(s)st=Object.assign(st,s);}catch(e){}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(st));}catch(e){}}
+function total(){return Object.keys(st.bests).reduce(function(a,k){return a+(st.bests[k]||0);},0);}
+function card(){return CARDS.filter(function(c){return c.id===st.card;})[0]||CARDS[0];}
+function selectedText(grid){
+  var el=document.querySelector('#'+grid+' .opt.selected');
+  if(!el)return '';
+  return el.textContent.replace('★ PASS','').replace(/🔒\s*\d+⭐/g,'').trim();
+}
+function results(){
+  return card().items.map(function(it){
+    var sel=selectedText(it.grid);
+    return {label:it.label,done:it.any.some(function(a){return sel.indexOf(a)>-1;})};
+  });
+}
+function starsFor(done,n){var r=n?done/n:0;return r>=1?3:r>=0.8?2:r>=0.6?1:0;}
+var panel=document.getElementById('ccChal');
+var cardsEl=document.getElementById('ccCards');
+CARDS.forEach(function(c){
+  var b=document.createElement('button');b.type='button';b.className='cc-btn cc-card';b.dataset.card=c.id;
+  b.onclick=function(){st.card=c.id;st.mode='challenge';save();render();};
+  cardsEl.appendChild(b);
+});
+function markLocks(){
+  LOCKS.forEach(function(L){
+    document.querySelectorAll('#'+L.grid+' .opt').forEach(function(el){
+      if(el.textContent.indexOf(L.name)<0)return;
+      var locked=total()<L.stars;
+      el.classList.toggle('cc-locked',locked);
+      el.dataset.ccLock=locked?String(L.stars):'';
+      var tag=el.querySelector('.cc-lock');
+      if(locked&&!tag){tag=document.createElement('span');tag.className='cc-lock';tag.textContent='🔒 '+L.stars+'⭐';el.appendChild(tag);}
+      if(!locked&&tag)tag.remove();
+      el.title=locked?('Locked — earn '+L.stars+' total challenge stars to unlock '+L.name):'';
+    });
+  });
+}
+document.addEventListener('click',function(e){
+  var el=e.target.closest?e.target.closest('.opt.cc-locked'):null;
+  if(!el)return;
+  e.preventDefault();e.stopPropagation();
+  st.collapsed=false;save();render();
+  document.getElementById('ccMsg').textContent='🔒 That one unlocks at '+el.dataset.ccLock+' total ⭐ — finish challenges to earn stars!';
+},true);
+function render(){
+  panel.classList.toggle('cc-collapsed',!!st.collapsed);
+  document.getElementById('ccChev').textContent=st.collapsed?'▸':'▾';
+  document.getElementById('ccHeadStars').textContent='⭐ '+total();
+  document.getElementById('ccFree').classList.toggle('cc-on',st.mode==='free');
+  document.getElementById('ccMode').classList.toggle('cc-on',st.mode==='challenge');
+  document.getElementById('ccPlay').style.display=st.mode==='challenge'?'':'none';
+  Array.prototype.forEach.call(cardsEl.children,function(b){
+    var c=CARDS.filter(function(x){return x.id===b.dataset.card;})[0];
+    b.classList.toggle('cc-on',st.card===c.id);
+    b.textContent=c.name+(st.bests[c.id]?' '+'⭐'.repeat(st.bests[c.id]):'');
+  });
+  var r=results(),done=r.filter(function(x){return x.done;}).length,st3=starsFor(done,r.length);
+  document.getElementById('ccStars').textContent='⭐'.repeat(st3)+'☆'.repeat(3-st3)+'  '+done+'/'+r.length+' matched';
+  document.getElementById('ccCheck').innerHTML=r.map(function(x){
+    return '<li class="'+(x.done?'cc-done':'')+'">'+(x.done?'✅':'⬜')+' '+x.label+'</li>';
+  }).join('');
+  document.getElementById('ccUnlocks').innerHTML=LOCKS.map(function(L){
+    return (total()>=L.stars?'🔓':'🔒')+' '+L.name+' — '+L.stars+'⭐';
+  }).join('<br>');
+  markLocks();
+}
+document.getElementById('ccChalHead').onclick=function(){st.collapsed=!st.collapsed;save();render();};
+document.getElementById('ccFree').onclick=function(){st.mode='free';save();render();};
+document.getElementById('ccMode').onclick=function(){st.mode='challenge';save();render();};
+document.getElementById('ccFinish').onclick=function(){
+  var r=results(),done=r.filter(function(x){return x.done;}).length,st3=starsFor(done,r.length);
+  var msg=document.getElementById('ccMsg');
+  if(st3<1){msg.textContent='Match at least 3 of 5 to earn a star — you have '+done+'. Keep dressing!';return;}
+  var before=total(),prev=st.bests[st.card]||0;
+  if(st3>prev)st.bests[st.card]=st3;
+  save();render();
+  var unlocked=LOCKS.filter(function(L){return before<L.stars&&total()>=L.stars;}).map(function(L){return L.name;});
+  msg.textContent='🎉 '+card().name+': '+'⭐'.repeat(st3)+' ('+done+'/'+r.length+')'+(st3>prev?' — new best!':' — best kept.')+(unlocked.length?' 🔓 Unlocked: '+unlocked.join(', ')+'!':'');
+};
+var t=null;
+new MutationObserver(function(){clearTimeout(t);t=setTimeout(render,120);}).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class']});
+setInterval(render,1500);
+render();
+window.__ccChallenge={results:results,total:total,state:function(){return st;}};
+})();
+</script>
+
 </body>
 </html>
