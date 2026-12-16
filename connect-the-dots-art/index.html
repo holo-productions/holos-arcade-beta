@@ -508,5 +508,147 @@ applySettings();
   else __hubGo();
 })();
 </script>
+
+<!-- CREATIVE-CHALLENGE-2026-12-16: challenge layer, workspace build. Relax/free-play unchanged. -->
+<style>
+/* CREATIVE-CHALLENGE-2026-12-16 */
+header{padding:8px 12px 0}.tag{margin:2px 0 0;font-size:.82rem}
+main{padding:8px 12px 24px}.panel{padding:10px 12px;margin:8px 0}
+.row{margin:5px 0;gap:6px}button{min-height:38px;padding:7px 11px}
+.sw{width:34px;height:34px;min-height:34px}
+#grid{width:min(100%,50dvh);margin:0 auto}
+canvas#art{width:min(100%,50dvh);margin:0 auto}
+svg#board{max-height:52dvh;margin:0 auto}
+.cc-panel{background:linear-gradient(180deg,#2a1a5e,#1d1d4d);border:2px solid #ffb020;border-radius:14px;padding:8px 12px;margin:8px 0}
+.cc-panel summary{cursor:pointer;font-weight:800;color:#ffd166;min-height:32px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cc-panel summary .cc-total{margin-left:auto;color:#fff;font-size:.85rem}
+.cc-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
+.cc-row button{min-height:36px;padding:6px 10px;font-size:.88rem}
+.cc-row button.cc-on{background:linear-gradient(90deg,#ff5da2,#8b5cf6);border-color:transparent;font-weight:700}
+.cc-row button.cc-locked{opacity:.45}
+.cc-msg{font-size:.88rem;margin:4px 0;color:#f4f2ff}
+.cc-msg b{color:#ffd166}
+.cc-check{list-style:none;margin:4px 0;padding:0;font-size:.88rem;display:flex;flex-wrap:wrap;gap:4px 14px}
+.cc-check li{opacity:.75}.cc-check li.cc-done{opacity:1;color:#7bf1a8;font-weight:700}
+.cc-stars{color:#ffd166;letter-spacing:2px}
+</style>
+<script>
+(function(){
+"use strict";
+var main=document.querySelector('main');
+var holder=document.createElement('div');
+holder.innerHTML='\n<details class="cc-panel" id="ccPanel" open>\n<summary>★ Dots Challenge<span class="cc-total" id="ccTotal"></span></summary>\n\n<div class="cc-row" role="group" aria-label="Challenge mode">\n<button id="ccRelax" class="cc-on">🎨 Relax</button><button id="ccChallenge">★ Challenge</button>\n<label class="cc-msg"><input type="checkbox" id="ccTimerOn"> Show timer</label>\n<span class="cc-msg" id="ccRun"></span></div>\n<p class="cc-msg" id="ccMsg" aria-live="polite">Challenge: finish with no hints and fewest wrong taps for 3 stars. New pictures unlock as you finish sets. Relax/Practice: everything open.</p>\n\n</details>\n';
+var node=holder.firstElementChild;
+// home/START panel = first .panel in main; challenge panel sits right after it
+var home=main.querySelector('.panel');
+home.parentNode.insertBefore(node, home.nextSibling);
+
+function ccLoad(k,d){try{return JSON.parse(localStorage.getItem(k)||'null')||d;}catch(e){return d;}}
+function ccSave(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
+function ccStars(n){return '★★★'.slice(0,n)+'☆☆☆'.slice(0,3-n);}
+function ccActive(attr){var b=document.querySelector('['+attr+'].active');return b?b.getAttribute(attr):null;}
+function ccPractice(){return ccActive('data-mode')==='practice'||window.__holoPractice;}
+
+var CC_KEY='connect-dots-art:challenge';
+var cc=ccLoad(CC_KEY,{bestWrong:{},bestTime:{},stars:{},done:{}});
+var ccMode='relax',run={pic:null,wrong:0,hints:0,start:0,counted:true};
+var UNLOCK={duck:0,cat:0,dog:1,house:2,rocket:3,random:2};
+var NAMES={duck:'Duck',cat:'Cat',dog:'Dog',house:'House',rocket:'Rocket',random:'Surprise me'};
+function ccDistinct(){return Object.keys(cc.done).filter(function(k){return cc.done[k];}).length;}
+function ccIsLocked(pic){
+  if(ccMode!=='challenge'||ccPractice())return false;
+  return ccDistinct()<(UNLOCK[pic]||0);
+}
+function ccRender(){
+  var total=0;Object.keys(cc.stars).forEach(function(k){total+=cc.stars[k];});
+  document.getElementById('ccTotal').textContent='★ '+total+' stars · '+ccDistinct()+'/5 pictures';
+  document.getElementById('ccRelax').classList.toggle('cc-on',ccMode==='relax');
+  document.getElementById('ccChallenge').classList.toggle('cc-on',ccMode==='challenge');
+  document.querySelectorAll('[data-pic]').forEach(function(b){
+    var pic=b.getAttribute('data-pic'),locked=ccIsLocked(pic);
+    b.classList.toggle('cc-locked',locked);
+    b.textContent=(locked?'🔒 ':'')+NAMES[pic]
+      +(locked?' (finish '+UNLOCK[pic]+')':'')
+      +(cc.stars[pic]?' '+'★'.repeat(cc.stars[pic]):'');
+  });
+  var el=document.getElementById('ccRun');
+  if(run.pic){
+    var key=run.pic+'|'+(ccActive('data-diff')||'easy'),best=cc.bestWrong[key];
+    var secs=run.start?Math.floor((Date.now()-run.start)/1000):0;
+    el.innerHTML=NAMES[run.pic]+': wrong taps <b>'+run.wrong+'</b> · hints <b>'+run.hints+'</b>'
+      +(document.getElementById('ccTimerOn').checked?' · ⏱ '+secs+'s':'')
+      +' · best wrong: <b>'+(best==null?'—':best)+'</b>'+(best!=null?' (beat it!)':'');
+  } else el.textContent='';
+}
+function ccSetMode(m){ccMode=m;
+  document.getElementById('ccMsg').textContent=m==='relax'
+    ?'Relax: every picture open, no scoring.'
+    :'Challenge: no hints + 0 wrong taps = 3 stars. Dog unlocks after 1 finished picture, House after 2, Rocket after 3.';
+  ccRender();}
+document.getElementById('ccRelax').onclick=function(){ccSetMode('relax');};
+document.getElementById('ccChallenge').onclick=function(){ccSetMode('challenge');};
+document.getElementById('ccTimerOn').onchange=ccRender;
+setInterval(function(){if(run.pic&&document.getElementById('ccTimerOn').checked)ccRender();},1000);
+// locks (capture, before game handlers)
+document.addEventListener('click',function(e){
+  var b=e.target.closest?e.target.closest('[data-pic]'):null;if(!b)return;
+  var pic=b.getAttribute('data-pic');
+  if(ccIsLocked(pic)){e.preventDefault();e.stopPropagation();
+    document.getElementById('ccMsg').textContent='🔒 '+NAMES[pic]+' unlocks after finishing '
+      +UNLOCK[pic]+' different picture(s) in Challenge — you have '+ccDistinct()+'. (Relax/Practice: open now.)';}
+},true);
+// run tracking: picture pick / restart
+document.addEventListener('click',function(e){
+  var b=e.target.closest?e.target.closest('[data-pic]'):null;
+  if(b&&!ccIsLocked(b.getAttribute('data-pic'))){
+    setTimeout(function(){
+      var st=document.getElementById('status').textContent;
+      var found=Object.keys(NAMES).filter(function(k){return k!=='random'&&st.indexOf(NAMES[k])===0;})[0];
+      run={pic:found||b.getAttribute('data-pic'),wrong:0,hints:0,start:Date.now(),counted:false};
+      ccRender();},60);
+  }
+  if(e.target.id==='btnRestart'&&run.pic){
+    run.wrong=0;run.hints=0;run.start=Date.now();run.counted=false;setTimeout(ccRender,60);}
+  if(e.target.id==='btnHint'&&run.pic&&!run.counted){
+    var hardRefusal=(ccActive('data-diff')==='hard'&&!ccPractice());
+    if(!hardRefusal){run.hints++;setTimeout(ccRender,30);}}
+});
+// wrong taps via board: expected next = count of green (done) dots
+document.getElementById('board').addEventListener('click',function(e){
+  if(!run.pic||run.counted)return;
+  var dots=Array.prototype.slice.call(document.querySelectorAll('#board .dot'));
+  var idx=dots.indexOf(e.target);if(idx<0)return;
+  var expected=dots.filter(function(d){return d.getAttribute('fill')==='#34d399';}).length;
+  if(idx!==expected){run.wrong++;setTimeout(ccRender,30);}
+},true);
+// completion via status text
+var ccObs=new MutationObserver(function(){
+  var st=document.getElementById('status').textContent;
+  if(st.indexOf('You did it')!==0||!run.pic||run.counted)return;
+  run.counted=true;
+  var secs=run.start?Math.round((Date.now()-run.start)/1000):0;
+  var stars=(run.wrong===0&&run.hints===0)?3:(run.wrong<=2&&run.hints<=1)?2:1;
+  var key=run.pic+'|'+(ccActive('data-diff')||'easy'),prev=cc.bestWrong[key];
+  var beat=prev==null||run.wrong<prev,msg=document.getElementById('ccMsg');
+  if(ccMode==='challenge'&&!ccPractice()){
+    if(beat)cc.bestWrong[key]=run.wrong;
+    if(cc.bestTime[key]==null||secs<cc.bestTime[key])cc.bestTime[key]=secs;
+    cc.stars[run.pic]=Math.max(cc.stars[run.pic]||0,stars);
+    cc.done[run.pic]=true;ccSave(CC_KEY,cc);
+  }
+  msg.innerHTML=NAMES[run.pic]+' finished <span class="cc-stars">'+ccStars(stars)+'</span> · wrong taps <b>'
+    +run.wrong+'</b> · hints <b>'+run.hints+'</b> · ⏱ '+secs+'s'
+    +(ccMode!=='challenge'?' (Relax — switch to Challenge to earn stars/unlocks)'
+      :ccPractice()?' Practice — not saved.'
+      :beat?(prev==null?' · first score saved — beat it next time!':' · 🎉 beat your best wrong taps ('+prev+')!')
+      :' · best wrong stays '+prev+'.');
+  ccRender();
+});
+ccObs.observe(document.getElementById('status'),{childList:true,characterData:true,subtree:true});
+document.addEventListener('click',function(){setTimeout(ccRender,80);});
+ccRender();
+
+})();
+</script>
 </body>
 </html>
