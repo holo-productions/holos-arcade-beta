@@ -493,5 +493,86 @@ drawRows();paintLook();startTimer();
   var rulesBtn=document.getElementById('rulesBtn'); if(rulesBtn){ var _v1=document.getElementById('btnRules'); if(_v1) rulesBtn.addEventListener('click',function(){ _v1.click(); }); }
 })();
 </script>
+
+<style>/* CC-UNLOCK fashion-boutique wardrobe */
+
+.cc-panel{display:block;width:fit-content;max-width:96%;margin:8px auto 2px;padding:5px 12px;border:1.5px solid var(--line);border-radius:999px;background:var(--panel);font-size:11.5px;font-weight:800;line-height:1.35;text-align:center}
+.cc-toast{position:fixed;left:50%;bottom:56px;transform:translateX(-50%) translateY(8px);z-index:9995;max-width:92vw;padding:10px 16px;border-radius:14px;background:rgba(20,16,60,.94);color:#fff;font:700 14px/1.35 system-ui,sans-serif;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:opacity .18s,transform .18s}
+.cc-toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+.opt.cc-locked{opacity:.55;border-style:dashed}
+</style>
+<script>
+/* CC-UNLOCK-2026-12-16 fashion-boutique: wardrobe unlocks ONLY.
+   One item per theme is locked, so a 3-match look stays possible in every
+   theme before any unlock. Stars are counted from the existing Photo Shoot
+   scoring: #statScore rises by stars*30 per shoot (cross-checked against
+   #stars); #statLevel is observed for the panel but never changes in this
+   game, so thresholds are total-star based. Progress persists in
+   localStorage. Locked clicks are stopped in capture phase on #rows;
+   unlocked items use the original click handler untouched. */
+(function(){
+"use strict";
+var KEY="fashion-boutique_wardrobe-unlocks-v1";
+var LOCKED=[{name:"Flower clip",req:3},{name:"Hoodie",req:6},
+            {name:"Sneakers",req:9},{name:"Jewels",req:12}];
+function $(id){return document.getElementById(id)}
+function load(){try{var v=JSON.parse(localStorage.getItem(KEY));if(v&&typeof v.totalStars==="number"&&v.totalStars>=0)return v}catch(e){}return{totalStars:0,unlocked:[]}}
+var state=load();
+function save(){state.unlocked=LOCKED.filter(function(d){return state.totalStars>=d.req}).map(function(d){return d.name});
+  try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}}
+var panel=document.createElement("p");panel.className="cc-panel";panel.id="ccUnlockPanel";panel.setAttribute("role","status");
+var rows=$("rows");rows.parentNode.insertBefore(panel,rows);
+var toast=document.createElement("div");toast.className="cc-toast";toast.id="ccToast";toast.setAttribute("role","status");document.body.appendChild(toast);
+var toastTimer=null;
+function sayToast(t){toast.textContent=t;toast.classList.add("show");clearTimeout(toastTimer);
+  toastTimer=setTimeout(function(){toast.classList.remove("show")},3200)}
+function defFor(text){for(var i=0;i<LOCKED.length;i++)if(text.indexOf(LOCKED[i].name)>=0)return LOCKED[i];return null}
+function isLocked(d){return d&&state.totalStars<d.req}
+function decorate(){
+  rows.querySelectorAll(".opt").forEach(function(b){
+    if(!b.dataset.ccOrig)b.dataset.ccOrig=b.textContent;
+    var d=defFor(b.dataset.ccOrig);
+    if(isLocked(d)){b.classList.add("cc-locked");b.setAttribute("aria-disabled","true");
+      b.title="Unlocks at "+d.req+"\u2605 total";
+      var t=b.dataset.ccOrig+" \uD83D\uDD12"+d.req+"\u2605";if(b.textContent!==t)b.textContent=t;}
+    else{b.classList.remove("cc-locked");b.removeAttribute("aria-disabled");b.removeAttribute("title");
+      if(b.textContent!==b.dataset.ccOrig)b.textContent=b.dataset.ccOrig;}
+  });
+  var unlockedCount=16-LOCKED.filter(isLocked).length;
+  var next=null;LOCKED.forEach(function(d){if(!next&&isLocked(d))next=d});
+  var level=($("statLevel")||{}).textContent||"1";
+  panel.textContent="\uD83D\uDD13 Wardrobe "+unlockedCount+"/16 \u00B7 \u2605"+state.totalStars+" total"+
+    (next?" \u00B7 Next "+next.name+" "+next.req+"\u2605":" \u00B7 All unlocked!");
+  panel.dataset.totalStars=state.totalStars;panel.dataset.unlocked=unlockedCount;
+}
+rows.addEventListener("click",function(e){
+  var b=e.target.closest?e.target.closest(".opt"):null;if(!b)return;
+  var d=defFor(b.dataset.ccOrig||b.textContent);
+  if(isLocked(d)){e.preventDefault();e.stopPropagation();
+    sayToast("\uD83D\uDD12 "+d.name+" unlocks at "+d.req+"\u2605 total \u2014 you have "+state.totalStars+"\u2605. Tap Photo Shoot to earn stars!");}
+},true);
+/* drawRows() rebuilds the wardrobe buttons after every pick: re-decorate. */
+new MutationObserver(function(){decorate()}).observe(rows,{childList:true});
+var lastScore=parseInt(($("statScore")||{}).textContent,10)||0;
+function onScore(){
+  var now=parseInt(($("statScore")||{}).textContent,10)||0;
+  var delta=now-lastScore;lastScore=now;
+  if(delta<=0){decorate();return}
+  var stars=Math.round(delta/30);if(stars<1||stars>3)stars=($("stars").textContent.match(/\u2605/g)||[]).length;
+  if(stars<1)return;
+  var before=state.totalStars;state.totalStars+=stars;save();decorate();
+  var fresh=LOCKED.filter(function(d){return before<d.req&&state.totalStars>=d.req});
+  if(fresh.length)sayToast(fresh.map(function(d){return "\uD83D\uDD13 Unlocked: "+d.name+"!"}).join(" "));
+}
+new MutationObserver(onScore).observe($("statScore"),{childList:true,characterData:true,subtree:true});
+var ul=document.querySelector("#rulesModal ul");
+if(ul&&!ul.querySelector(".cc-rule")){var li=document.createElement("li");li.className="cc-rule";
+  li.textContent="Wardrobe unlocks: Flower clip at 3\u2605, Hoodie at 6\u2605, Sneakers at 9\u2605, Jewels at 12\u2605 total from Photo Shoots.";
+  ul.appendChild(li);}
+save();decorate();
+})();
+</script>
+
 </body>
 </html>
