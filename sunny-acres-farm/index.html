@@ -454,5 +454,105 @@ paint();
   document.body.appendChild(a);
 }catch(e){}})();
 </script>
+
+<style>/* CC-UNLOCK sunny-acres-farm plots */
+
+.cc-panel{display:block;width:fit-content;max-width:96%;margin:8px auto 2px;padding:5px 12px;border:1.5px solid var(--line);border-radius:999px;background:var(--panel);font-size:11.5px;font-weight:800;line-height:1.35;text-align:center}
+.cc-toast{position:fixed;left:50%;bottom:56px;transform:translateX(-50%) translateY(8px);z-index:9995;max-width:92vw;padding:10px 16px;border-radius:14px;background:rgba(20,16,60,.94);color:#fff;font:700 14px/1.35 system-ui,sans-serif;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:opacity .18s,transform .18s}
+.cc-toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+#plots .plot{height:50px;font-size:22px}
+#plots .plot small{font-size:10.5px;white-space:nowrap}
+#plots .plot.cc-locked{opacity:.62;border-style:dashed;background:repeating-linear-gradient(45deg,#c9a86a 0 10px,#b8945a 10px 20px)}
+#plots .plot.cc-ready{opacity:1;border-color:#0e7569;background:#d9f2e4}
+#btnPlot.cc-locked{opacity:.62}
+</style>
+<script>
+/* CC-UNLOCK-2026-12-16 sunny-acres-farm: plot unlocks ONLY.
+   Starting 4 plots are untouched. Plots 5-12 unlock at harvest milestones
+   (a harvest = one #statScore increase from the existing harvest code),
+   then the EXISTING Buy plot flow still applies unchanged: 40 coins,
+   original handler, original coins/plots localStorage keys. #coins and
+   #plots children are observed for the panel/tiles; #statLevel never
+   changes in this game so milestones are harvest-based. Locked Buy clicks
+   are stopped in capture phase on document before they reach the button.
+   Returning players who already own >4 plots are credited the milestone
+   for the plots they own, so nothing they bought is taken away. */
+(function(){
+"use strict";
+var KEY="sunny-acres-farm_plot-unlocks-v1",MAX=12,COST=40;
+var REQ={5:1,6:2,7:4,8:6,9:9,10:12,11:16,12:20};
+function $(id){return document.getElementById(id)}
+var plotsEl=$("plots"),btn=$("btnPlot");
+function realCount(){var n=0;for(var i=0;i<plotsEl.children.length;i++)if(!plotsEl.children[i].classList.contains("cc-locked"))n++;return n}
+function load(){try{var v=JSON.parse(localStorage.getItem(KEY));if(v&&typeof v.harvests==="number"&&v.harvests>=0)return v}catch(e){}return{harvests:0}}
+var state=load();
+var ownedAtLoad=realCount();
+if(ownedAtLoad>=5&&REQ[ownedAtLoad])state.harvests=Math.max(state.harvests,REQ[ownedAtLoad]);
+function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}}
+var panel=document.createElement("p");panel.className="cc-panel";panel.id="ccUnlockPanel";panel.setAttribute("role","status");
+plotsEl.parentNode.insertBefore(panel,plotsEl);
+var toast=document.createElement("div");toast.className="cc-toast";toast.id="ccToast";toast.setAttribute("role","status");document.body.appendChild(toast);
+var toastTimer=null;
+function sayToast(t){toast.textContent=t;toast.classList.add("show");clearTimeout(toastTimer);
+  toastTimer=setTimeout(function(){toast.classList.remove("show")},3200)}
+function nextReq(){var n=realCount();return n>=MAX?null:REQ[n+1]}
+function ready(){var r=nextReq();return r!==null&&state.harvests>=r}
+function refresh(){
+  var n=realCount(),coins=parseInt(($("coins")||{}).textContent,10)||0,r=nextReq();
+  var text;
+  if(r===null)text="\uD83D\uDD13 Plots "+n+"/"+MAX+" \u00B7 \uD83C\uDF3E "+state.harvests+" harvests \u00B7 Farm full size!";
+  else if(state.harvests>=r)text="\uD83D\uDD13 Plots "+n+"/"+MAX+" \u00B7 \uD83C\uDF3E"+state.harvests+" \u00B7 Plot #"+(n+1)+" ready \u2014 Buy "+COST;
+  else text="\uD83D\uDD13 Plots "+n+"/"+MAX+" \u00B7 \uD83C\uDF3E "+state.harvests+"/"+r+" harvests \u00B7 Next #"+(n+1)+": "+r+"\uD83C\uDF3E + Buy "+COST;
+  if(panel.textContent!==text)panel.textContent=text;
+  panel.dataset.harvests=state.harvests;panel.dataset.plots=n;
+  var label=(r!==null&&state.harvests<r)?"\uD83D\uDD12 Buy plot \u00B7 "+COST+" \u00B7 "+r+"\uD83C\uDF3E":"Buy plot \u00B7 "+COST;
+  if(btn.textContent!==label)btn.textContent=label;
+  btn.classList.toggle("cc-locked",r!==null&&state.harvests<r);
+  btn.setAttribute("aria-disabled",(r!==null&&state.harvests<r)?"true":"false");
+  /* Locked preview tiles for every plot not yet owned. paint() rebuilds
+     #plots every second, so re-add only when the signature is missing. */
+  var want=[];for(var p=n+1;p<=MAX;p++)want.push(p+":"+(p===n+1&&state.harvests>=REQ[p]?"ready":REQ[p]));
+  var have=[];for(var i=0;i<plotsEl.children.length;i++){var c=plotsEl.children[i];
+    if(c.classList.contains("cc-locked"))have.push(c.dataset.ccSig)}
+  if(have.join(",")===want.join(","))return;
+  for(var j=plotsEl.children.length-1;j>=0;j--)if(plotsEl.children[j].classList.contains("cc-locked"))plotsEl.removeChild(plotsEl.children[j]);
+  want.forEach(function(sig){
+    var p=parseInt(sig,10),isReady=sig.indexOf("ready")>=0;
+    var d=document.createElement("div");d.className="plot cc-locked"+(isReady?" cc-ready":"");d.dataset.ccSig=sig;
+    d.innerHTML=(isReady?"\uD83D\uDD13":"\uD83D\uDD12")+"<small>Plot "+p+" \u00B7 "+(isReady?"Buy "+COST:REQ[p]+"\uD83C\uDF3E")+"</small>";
+    d.setAttribute("role","button");d.setAttribute("aria-label","Plot "+p+(isReady?" unlocked, buy for "+COST+" coins":" locked, needs "+REQ[p]+" harvests"));
+    d.addEventListener("click",function(){
+      if(isReady)sayToast("\uD83D\uDD13 Plot "+p+" is unlocked \u2014 tap Buy plot \u00B7 "+COST+" to add it!");
+      else sayToast("\uD83D\uDD12 Plot "+p+" unlocks at "+REQ[p]+"\uD83C\uDF3E harvests \u2014 you have "+state.harvests+". Then it costs "+COST+" coins.");
+    });
+    plotsEl.appendChild(d);
+  });
+}
+document.addEventListener("click",function(e){
+  if(!(e.target.closest&&e.target.closest("#btnPlot")))return;
+  var r=nextReq();if(r===null||state.harvests>=r)return; /* unlocked tier: original Buy flow runs */
+  e.preventDefault();e.stopPropagation();
+  sayToast("\uD83D\uDD12 Plot #"+(realCount()+1)+" unlocks at "+r+"\uD83C\uDF3E harvests \u2014 you have "+state.harvests+". Harvest crops to unlock it, then Buy \u00B7 "+COST+".");
+},true);
+new MutationObserver(refresh).observe(plotsEl,{childList:true});
+new MutationObserver(refresh).observe($("coins"),{childList:true,characterData:true,subtree:true});
+var lastScore=parseInt(($("statScore")||{}).textContent,10)||0;
+new MutationObserver(function(){
+  var now=parseInt(($("statScore")||{}).textContent,10)||0,delta=now-lastScore;lastScore=now;
+  if(delta<=0)return;
+  state.harvests++;save();
+  var r=nextReq();
+  if(r!==null&&state.harvests===r)sayToast("\uD83D\uDD13 Plot #"+(realCount()+1)+" unlocked \u2014 tap Buy plot \u00B7 "+COST+" to add it!");
+  refresh();
+}).observe($("statScore"),{childList:true,characterData:true,subtree:true});
+var ul=document.querySelector("#rulesModal ul");
+if(ul&&!ul.querySelector(".cc-rule")){var li=document.createElement("li");li.className="cc-rule";
+  li.textContent="Extra plots unlock with harvests: plot 5 at 1\uD83C\uDF3E, 6 at 2, 7 at 4, 8 at 6, 9 at 9, 10 at 12, 11 at 16, 12 at 20 \u2014 then each still costs 40 coins to buy.";
+  ul.appendChild(li);}
+save();refresh();
+})();
+</script>
+
 </body>
 </html>
