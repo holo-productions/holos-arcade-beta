@@ -482,5 +482,154 @@ applySettings();renderGallery();
   document.body.appendChild(a);
 }catch(e){}})();
 </script>
+
+<!-- CREATIVE-CHALLENGE-2026-12-16: challenge layer, workspace build. Relax/free-play unchanged. -->
+<style>
+/* CREATIVE-CHALLENGE-2026-12-16 */
+header{padding:8px 12px 0}.tag{margin:2px 0 0;font-size:.82rem}
+main{padding:8px 12px 24px}.panel{padding:10px 12px;margin:8px 0}
+.row{margin:5px 0;gap:6px}button{min-height:38px;padding:7px 11px}
+.sw{width:34px;height:34px;min-height:34px}
+#grid{width:min(100%,50dvh);margin:0 auto}
+canvas#art{width:min(100%,50dvh);margin:0 auto}
+svg#board{max-height:52dvh;margin:0 auto}
+.cc-panel{background:linear-gradient(180deg,#2a1a5e,#1d1d4d);border:2px solid #ffb020;border-radius:14px;padding:8px 12px;margin:8px 0}
+.cc-panel summary{cursor:pointer;font-weight:800;color:#ffd166;min-height:32px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cc-panel summary .cc-total{margin-left:auto;color:#fff;font-size:.85rem}
+.cc-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
+.cc-row button{min-height:36px;padding:6px 10px;font-size:.88rem}
+.cc-row button.cc-on{background:linear-gradient(90deg,#ff5da2,#8b5cf6);border-color:transparent;font-weight:700}
+.cc-row button.cc-locked{opacity:.45}
+.cc-msg{font-size:.88rem;margin:4px 0;color:#f4f2ff}
+.cc-msg b{color:#ffd166}
+.cc-check{list-style:none;margin:4px 0;padding:0;font-size:.88rem;display:flex;flex-wrap:wrap;gap:4px 14px}
+.cc-check li{opacity:.75}.cc-check li.cc-done{opacity:1;color:#7bf1a8;font-weight:700}
+.cc-stars{color:#ffd166;letter-spacing:2px}
+</style>
+<script>
+(function(){
+"use strict";
+var main=document.querySelector('main');
+var holder=document.createElement('div');
+holder.innerHTML='\n<details class="cc-panel" id="ccPanel" open>\n<summary>★ Mandala Challenge (optional)<span class="cc-total" id="ccTotal"></span></summary>\n\n<div class="cc-row" role="group" aria-label="Challenge mode">\n<button id="ccRelax" class="cc-on">🌸 Relax (default)</button><button id="ccChallenge">★ Challenge</button>\n<span class="cc-msg" id="ccLevel"></span></div>\n<div id="ccBody" hidden>\n<p class="cc-msg" id="ccPrompt"></p>\n<ul class="cc-check" id="ccCheckList"></ul>\n<div class="cc-row"><button id="ccCheck">✓ Check my mandala</button>\n<span class="cc-msg">Locks apply in Challenge only — Relax keeps every tool open.</span></div>\n</div>\n<p class="cc-msg" id="ccMsg" aria-live="polite"></p>\n\n</details>\n';
+var node=holder.firstElementChild;
+// home/START panel = first .panel in main; challenge panel sits right after it
+var home=main.querySelector('.panel');
+home.parentNode.insertBefore(node, home.nextSibling);
+
+function ccLoad(k,d){try{return JSON.parse(localStorage.getItem(k)||'null')||d;}catch(e){return d;}}
+function ccSave(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
+function ccStars(n){return '★★★'.slice(0,n)+'☆☆☆'.slice(0,3-n);}
+function ccActive(attr){var b=document.querySelector('['+attr+'].active');return b?b.getAttribute(attr):null;}
+function ccPractice(){return ccActive('data-mode')==='practice'||window.__holoPractice;}
+
+var CC_KEY='mandala-maker:challenge';
+var cc=ccLoad(CC_KEY,{stars:{}}); // stars per prompt id
+var ccMode='relax', ccDotsUsed=false;
+function ccTotal(){var t=0;Object.keys(cc.stars).forEach(function(k){t+=cc.stars[k];});return t;}
+var PROMPTS=[
+ {id:'rings',title:'Prompt 1 · Three rings: paint inner, middle AND outer rings, use 3+ colours, cover 4%+ of the circle.',
+  items:[['rings','3 rings painted'],['colours3','3+ colours'],['cover4','4%+ covered']]},
+ {id:'dots',title:'Prompt 2 · Dotted bloom: use the Dots tool, 4+ colours, paint inner + outer rings.',
+  items:[['dots','Dots tool used'],['colours4','4+ colours'],['innerOuter','Inner + outer rings']]},
+ {id:'master',title:'Prompt 3 · Mandala master: 3 rings, Dots, 5+ colours, cover 8%+.',
+  items:[['rings','3 rings painted'],['dots','Dots tool used'],['colours5','5+ colours'],['cover8','8%+ covered']]}];
+function ccPrompt(){var t=ccTotal();return t<2?PROMPTS[0]:t<5?PROMPTS[1]:PROMPTS[2];}
+function ccAnalyse(){
+  var cv=document.getElementById('art'),ctx=cv.getContext('2d');
+  var img;try{img=ctx.getImageData(0,0,700,700).data;}catch(e){return null;}
+  var bands=[0,0,0],bandTot=[0,0,0],colours={},painted=0,total=0;
+  for(var y=0;y<700;y+=4)for(var x=0;x<700;x+=4){
+    var dx=x-350,dy=y-350,r=Math.sqrt(dx*dx+dy*dy);if(r>345)continue;
+    var band=r<115?0:r<230?1:2;bandTot[band]++;total++;
+    var i=(y*700+x)*4,R=img[i],G=img[i+1],B=img[i+2];
+    if(Math.min(R,G,B)<200){painted++;bands[band]++;
+      var bk=(R>>5)+','+(G>>5)+','+(B>>5);colours[bk]=(colours[bk]||0)+1;}
+  }
+  var bandPct=bands.map(function(b,i){return bandTot[i]?100*b/bandTot[i]:0;});
+  // only buckets with real area count (anti-aliased edges create phantom colours)
+  var realColours=Object.keys(colours).filter(function(k){return colours[k]>=25;}).length;
+  return {bandPct:bandPct,coverage:total?100*painted/total:0,colours:realColours,dots:ccDotsUsed};
+}
+function ccItemOk(id,a){
+  if(id==='rings')return a.bandPct.every(function(p){return p>1.5;});
+  if(id==='innerOuter')return a.bandPct[0]>1.5&&a.bandPct[2]>1.5;
+  if(id==='colours3')return a.colours>=3;
+  if(id==='colours4')return a.colours>=4;
+  if(id==='colours5')return a.colours>=5;
+  if(id==='cover4')return a.coverage>=4;
+  if(id==='cover8')return a.coverage>=8;
+  if(id==='dots')return a.dots;
+  return false;
+}
+function ccLocked(what){ // challenge-only locks
+  if(ccMode!=='challenge')return false;
+  if(what==='dots')return ccTotal()<2;
+  if(what==='sizeL')return ccTotal()<5;
+  return false;
+}
+function ccRender(a){
+  var t=ccTotal(),p=ccPrompt();
+  document.getElementById('ccTotal').textContent='★ '+t+' stars';
+  document.getElementById('ccLevel').innerHTML='Slice level <b>'+(1+Math.floor(t/3))+'</b> · '
+    +(t>=2?'Dots ✓':'Dots unlock at 2★')+' · '+(t>=5?'L brush ✓':'L brush unlocks at 5★');
+  document.getElementById('ccPrompt').textContent=p.title+' (best here: '+ccStars(cc.stars[p.id]||0)+')';
+  var ul=document.getElementById('ccCheckList');ul.innerHTML='';
+  p.items.forEach(function(it){var li=document.createElement('li');
+    var done=a?ccItemOk(it[0],a):false;
+    li.textContent=(done?'✓ ':'○ ')+it[1];if(done)li.className='cc-done';ul.appendChild(li);});
+  document.getElementById('ccRelax').classList.toggle('cc-on',ccMode==='relax');
+  document.getElementById('ccChallenge').classList.toggle('cc-on',ccMode==='challenge');
+  document.getElementById('ccBody').hidden=ccMode!=='challenge';
+  var dotsBtn=document.querySelector('[data-tool="dots"]'),lBtn=document.querySelector('[data-size="12"]');
+  if(dotsBtn){dotsBtn.classList.toggle('cc-locked',ccLocked('dots'));
+    dotsBtn.textContent=ccLocked('dots')?'🔒 Dots (2★)':'Dots';}
+  if(lBtn){lBtn.classList.toggle('cc-locked',ccLocked('sizeL'));
+    lBtn.textContent=ccLocked('sizeL')?'🔒 L (5★)':'L';}
+}
+function ccSetMode(m){ccMode=m;document.getElementById('ccMsg').textContent=
+  m==='relax'?'Relax mode: free-play, every tool open, no scoring.':'Challenge on: finish the prompt, earn stars, unlock Dots and the L brush.';
+  ccRender(null);}
+document.getElementById('ccRelax').onclick=function(){ccSetMode('relax');};
+document.getElementById('ccChallenge').onclick=function(){ccSetMode('challenge');};
+// lock interception (capture, before the game's own handlers)
+document.addEventListener('click',function(e){
+  var t=e.target.closest?e.target.closest('[data-tool="dots"],[data-size="12"]'):null;
+  if(!t)return;
+  var what=t.getAttribute('data-tool')==='dots'?'dots':'sizeL';
+  if(ccLocked(what)){e.preventDefault();e.stopPropagation();
+    document.getElementById('ccMsg').textContent=what==='dots'
+      ?'🔒 Dots unlocks at 2 challenge stars — finish Prompt 1 first (or switch to Relax).'
+      :'🔒 The L brush unlocks at 5 challenge stars (or switch to Relax).';}
+},true);
+// track dots usage + resets
+document.getElementById('art').addEventListener('pointerdown',function(){
+  if(ccActive('data-tool')==='dots')ccDotsUsed=true;});
+document.getElementById('art').addEventListener('mousedown',function(){
+  if(ccActive('data-tool')==='dots')ccDotsUsed=true;});
+['btnClear'].forEach(function(id){var b=document.getElementById(id);
+  if(b)b.addEventListener('click',function(){ccDotsUsed=false;});});
+document.querySelectorAll('[data-diff]').forEach(function(b){
+  b.addEventListener('click',function(){ccDotsUsed=false;});});
+document.getElementById('ccCheck').onclick=function(){
+  var a=ccAnalyse(),msg=document.getElementById('ccMsg');
+  if(!a){msg.textContent='Could not read the canvas to score it.';return;}
+  var p=ccPrompt(),done=p.items.filter(function(it){return ccItemOk(it[0],a);}).length;
+  var frac=done/p.items.length,stars=frac>=1?3:frac>=0.66?2:frac>=0.33?1:0;
+  var before=ccTotal();
+  if(!ccPractice()){cc.stars[p.id]=Math.max(cc.stars[p.id]||0,stars);ccSave(CC_KEY,cc);}
+  var after=ccTotal(),unlock='';
+  if(before<2&&after>=2)unlock=' 🎉 Dots tool unlocked!';
+  if(before<5&&after>=5)unlock=' 🎉 L brush unlocked!';
+  msg.innerHTML='Checklist '+done+'/'+p.items.length+' <span class="cc-stars">'+ccStars(stars)+'</span> · '
+    +'rings '+a.bandPct.map(function(x){return x.toFixed(0)+'%';}).join('/')+', '
+    +a.colours+' colours, '+a.coverage.toFixed(1)+'% covered.'
+    +(ccPractice()?' Practice — not saved.':'')+unlock;
+  ccRender(a);
+};
+ccRender(null);
+
+})();
+</script>
 </body>
 </html>
