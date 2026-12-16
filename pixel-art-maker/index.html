@@ -491,5 +491,121 @@ applySettings();renderGallery();
   document.body.appendChild(a);
 }catch(e){}})();
 </script>
+
+<!-- CREATIVE-CHALLENGE-2026-12-16: challenge layer, workspace build. Relax/free-play unchanged. -->
+<style>
+/* CREATIVE-CHALLENGE-2026-12-16 */
+header{padding:8px 12px 0}.tag{margin:2px 0 0;font-size:.82rem}
+main{padding:8px 12px 24px}.panel{padding:10px 12px;margin:8px 0}
+.row{margin:5px 0;gap:6px}button{min-height:38px;padding:7px 11px}
+.sw{width:34px;height:34px;min-height:34px}
+#grid{width:min(100%,50dvh);margin:0 auto}
+canvas#art{width:min(100%,50dvh);margin:0 auto}
+svg#board{max-height:52dvh;margin:0 auto}
+.cc-panel{background:linear-gradient(180deg,#2a1a5e,#1d1d4d);border:2px solid #ffb020;border-radius:14px;padding:8px 12px;margin:8px 0}
+.cc-panel summary{cursor:pointer;font-weight:800;color:#ffd166;min-height:32px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cc-panel summary .cc-total{margin-left:auto;color:#fff;font-size:.85rem}
+.cc-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
+.cc-row button{min-height:36px;padding:6px 10px;font-size:.88rem}
+.cc-row button.cc-on{background:linear-gradient(90deg,#ff5da2,#8b5cf6);border-color:transparent;font-weight:700}
+.cc-row button.cc-locked{opacity:.45}
+.cc-msg{font-size:.88rem;margin:4px 0;color:#f4f2ff}
+.cc-msg b{color:#ffd166}
+.cc-check{list-style:none;margin:4px 0;padding:0;font-size:.88rem;display:flex;flex-wrap:wrap;gap:4px 14px}
+.cc-check li{opacity:.75}.cc-check li.cc-done{opacity:1;color:#7bf1a8;font-weight:700}
+.cc-stars{color:#ffd166;letter-spacing:2px}
+</style>
+<script>
+(function(){
+"use strict";
+var main=document.querySelector('main');
+var holder=document.createElement('div');
+holder.innerHTML='\n<details class="cc-panel" id="ccPanel" open>\n<summary>★ Pixel Challenge<span class="cc-total" id="ccTotal"></span></summary>\n\n<div class="cc-row" role="group" aria-label="Challenge mode">\n<button id="ccRelax" class="cc-on">🎨 Relax</button><button id="ccChallenge">★ Challenge</button>\n<span class="cc-msg" id="ccBest"></span></div>\n<div id="ccBody" hidden>\n<div class="cc-row"><span class="cc-msg" id="ccMatch">Pick a template (Duck, Cat…) on Easy/Normal, paint the outlined squares, then check your match.</span></div>\n<div class="cc-row"><button id="ccCheckTpl">✓ Check template match</button>\n<select id="ccPrompt" aria-label="Challenge prompt" style="min-height:36px;padding:6px">\n<option value="colours3">Prompt: only 3 colours</option>\n<option value="symmetry">Prompt: make it symmetrical</option>\n<option value="scene">Prompt: tiny scene (3+ colours)</option></select>\n<button id="ccCheckPrompt">✓ Check prompt</button></div>\n<ul class="cc-check" id="ccPromptList"></ul>\n</div>\n<p class="cc-msg" id="ccMsg" aria-live="polite"></p>\n\n</details>\n';
+var node=holder.firstElementChild;
+// home/START panel = first .panel in main; challenge panel sits right after it
+var home=main.querySelector('.panel');
+home.parentNode.insertBefore(node, home.nextSibling);
+
+function ccLoad(k,d){try{return JSON.parse(localStorage.getItem(k)||'null')||d;}catch(e){return d;}}
+function ccSave(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}
+function ccStars(n){return '★★★'.slice(0,n)+'☆☆☆'.slice(0,3-n);}
+function ccActive(attr){var b=document.querySelector('['+attr+'].active');return b?b.getAttribute(attr):null;}
+function ccPractice(){return ccActive('data-mode')==='practice'||window.__holoPractice;}
+
+var CC_KEY='pixel-art-maker:challenge';
+var cc=ccLoad(CC_KEY,{best:{},stars:{},prompts:{}});
+var ccMode='relax';
+var PROMPTS={colours3:'Only 3 colours',symmetry:'Symmetrical',scene:'Tiny scene'};
+function ccCells(){return Array.prototype.slice.call(document.querySelectorAll('#grid .cell'));}
+function ccPainted(c){var b=(c.style.background||'').replace(/\s/g,'').toLowerCase();
+  return b && b!=='#ffffff' && b!=='#fff' && b!=='rgb(255,255,255)' && b!=='white';}
+function ccAnalyse(){
+  var cells=ccCells(),n=Math.round(Math.sqrt(cells.length)),painted=[],colours={},guide=0,tp=0,fp=0,rows={};
+  cells.forEach(function(c,i){var p=ccPainted(c),g=c.classList.contains('guide');
+    if(g)guide++; if(p){painted.push(i);colours[c.style.background]=1;rows[Math.floor(i/n)]=1; if(g)tp++;else fp++;}});
+  var union=guide+fp, match=guide?Math.round(100*tp/union):null;
+  // symmetry: painted cells whose mirror is also painted, over painted-union
+  var set={};painted.forEach(function(i){set[i]=1;});
+  var symUnion={},symBoth=0;
+  painted.forEach(function(i){var x=i%n,y=Math.floor(i/n),m=y*n+(n-1-x);symUnion[i]=1;symUnion[m]=1;if(set[m])symBoth++;});
+  var sym=painted.length?Math.round(100*symBoth/Object.keys(symUnion).length):0;
+  return {n:n,painted:painted.length,colours:Object.keys(colours).length,guide:guide,tp:tp,fp:fp,
+          match:match,sym:sym,rows:Object.keys(rows).length};
+}
+function ccTplKey(){return (ccActive('data-tpl')||'none')+'|'+(ccActive('data-diff')||'easy');}
+function ccRender(){
+  var total=0;Object.keys(cc.stars).forEach(function(k){total+=cc.stars[k];});
+  total+=Object.keys(cc.prompts).filter(function(k){return cc.prompts[k];}).length;
+  document.getElementById('ccTotal').textContent='★ '+total+' stars';
+  var best=cc.best[ccTplKey()];
+  document.getElementById('ccBest').innerHTML=ccMode==='challenge'
+    ?('Best match here: <b>'+(best==null?'—':best+'%')+'</b> · beat it!')
+    :'Free-play, no scoring. Challenge adds match %, stars & prompts.';
+  var ul=document.getElementById('ccPromptList');ul.innerHTML='';
+  Object.keys(PROMPTS).forEach(function(k){var li=document.createElement('li');
+    li.textContent=(cc.prompts[k]?'✓ ':'○ ')+PROMPTS[k];if(cc.prompts[k])li.className='cc-done';ul.appendChild(li);});
+  document.getElementById('ccRelax').classList.toggle('cc-on',ccMode==='relax');
+  document.getElementById('ccChallenge').classList.toggle('cc-on',ccMode==='challenge');
+  document.getElementById('ccBody').hidden=ccMode!=='challenge';
+}
+function ccLive(){ if(ccMode!=='challenge')return; var a=ccAnalyse(),el=document.getElementById('ccMatch');
+  el.innerHTML=a.guide?('Live match: <b>'+a.match+'%</b> · '+a.tp+'/'+a.guide+' guide squares painted'
+    +(a.fp?' · '+a.fp+' outside the outline':''))
+    :'Pick a template (Duck, Cat…) on Easy/Normal to score a match — or try a prompt below.';}
+function ccSetMode(m){ccMode=m;document.getElementById('ccMsg').textContent='';ccRender();ccLive();}
+document.getElementById('ccRelax').onclick=function(){ccSetMode('relax');};
+document.getElementById('ccChallenge').onclick=function(){ccSetMode('challenge');};
+document.getElementById('ccCheckTpl').onclick=function(){
+  var a=ccAnalyse(),msg=document.getElementById('ccMsg');
+  if(!a.guide){msg.textContent='No template guide on this grid — pick Duck/Cat/Dog/Heart/Star on Easy or Normal first.';return;}
+  var stars=a.match>=90?3:a.match>=70?2:a.match>=50?1:0,key=ccTplKey(),prev=cc.best[key];
+  var beat=prev==null||a.match>prev;
+  if(!ccPractice()){ if(beat)cc.best[key]=a.match;
+    cc.stars[key]=Math.max(cc.stars[key]||0,stars); ccSave(CC_KEY,cc); }
+  msg.innerHTML='Match <b>'+a.match+'%</b> <span class="cc-stars">'+ccStars(stars)+'</span> '
+    +(ccPractice()?'Practice — not saved.':beat?(prev==null?'First score saved — now beat it!':'🎉 New best! Beat '+prev+'%.')
+      :'Best stays '+prev+'% — paint more outline, less outside.');
+  ccRender();ccLive();
+};
+document.getElementById('ccCheckPrompt').onclick=function(){
+  var a=ccAnalyse(),kind=document.getElementById('ccPrompt').value,msg=document.getElementById('ccMsg'),ok=false,detail='';
+  if(kind==='colours3'){ok=a.painted>=10&&a.colours>=2&&a.colours<=3;
+    detail=a.painted+' squares in '+a.colours+' colour(s) — need 10+ squares, 2–3 colours.';}
+  else if(kind==='symmetry'){ok=a.painted>=8&&a.sym>=85;
+    detail='Mirror match '+a.sym+'% over '+a.painted+' squares — need 85%+ and 8+ squares.';}
+  else{ok=a.painted>=16&&a.colours>=3&&a.rows>=3;
+    detail=a.painted+' squares, '+a.colours+' colours, '+a.rows+' rows — need 16+ squares, 3+ colours, 3+ rows.';}
+  if(ok&&!ccPractice()){cc.prompts[kind]=true;ccSave(CC_KEY,cc);}
+  msg.innerHTML=(ok?'✓ Prompt complete! <span class="cc-stars">★</span> ':'Not yet — ')+detail
+    +(ok&&ccPractice()?' Practice — not saved.':'');
+  ccRender();
+};
+document.addEventListener('click',function(){setTimeout(function(){ccRender();ccLive();},60);});
+window.addEventListener('pointerup',function(){setTimeout(ccLive,30);});
+setInterval(ccLive,1200);
+ccRender();
+
+})();
+</script>
 </body>
 </html>
