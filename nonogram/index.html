@@ -513,7 +513,7 @@ a{color:var(--ha-cyan)}
     <p class="muted">The full rules — scoring, tools, and exactly what counts as a win.</p>
 
     <h3>Objective &amp; win condition</h3>
-    <p>Reveal the hidden picture by filling squares so that <strong>every row and every column exactly matches its clues</strong>. You win the moment every square that belongs in the picture is filled. Squares left blank or marked ✕ are treated the same — only fills are judged. There is no move limit and no way to lose; the clock and your score are the challenge.</p>
+    <p>Reveal the hidden picture by filling squares so that <strong>every row and every column exactly matches its clues</strong>. You win the moment every row and every column matches its clues — any fill that satisfies all the clues counts. Squares left blank or marked ✕ are treated the same — only fills are judged. There is no move limit and no way to lose; the clock and your score are the challenge.</p>
 
     <h3>Difficulty</h3>
     <p>Pick a difficulty above the board — it sets the grid size for both the picture library and random boards, and your choice is saved on this device:</p>
@@ -541,7 +541,7 @@ a{color:var(--ha-cyan)}
     </table>
     <ul>
       <li><strong>Hint:</strong> −50 points each, and fills one correct square.</li>
-      <li><strong>Check:</strong> −25 points each use. It outlines wrong fills in red for a few seconds; wrong fills it flags stay until you fix them — Check never changes the board for you.</li>
+      <li><strong>Check:</strong> −25 points each use. It outlines wrong fills in red for a few seconds; wrong fills it flags stay until you fix them — Check never changes the board for you. (On the rare random board that couldn't be checked for a single solution, Check instead reports how many lines already match their clues, so a fill that fits the clues is never flagged.)</li>
       <li><strong>Speed bonus on a win:</strong> +2 points per second under par (par: 2 min for 5×5, 6 min for 10×10, 12 min for 15×15).</li>
       <li>Score never drops below 0. The “clean-solve bonus” needs zero hints and zero checks.</li>
     </ul>
@@ -551,7 +551,7 @@ a{color:var(--ha-cyan)}
 
     <h3>Special rules</h3>
     <ul>
-      <li><strong>Random puzzles</strong> are generated fresh and always have at least one valid solution — the one that was generated. They score as their size, and their picture has no name to reveal.</li>
+      <li><strong>Random puzzles</strong> are generated fresh; the game checks each one and keeps generating until the clues have just one solution — and any fill matching all the clues wins either way. They score as their size, and their picture has no name to reveal.</li>
       <li><strong>Show picture name</strong> just tells you what you're drawing. It costs nothing and doesn't affect your score.</li>
       <li><strong>Restart</strong> clears the board, the clock, and your score for that attempt. Your best time for the puzzle is saved on this device.</li>
       <li>Marks (✕) are private notes. They don't score, don't block a win, and get ignored by Check.</li>
@@ -638,7 +638,7 @@ var boardEl=document.getElementById("board"),
     winTitle=document.getElementById("winTitle"),
     hintCountEl=document.getElementById("hintCount");
 
-var sol=[], player=[], R=0, C=0, curPuzzle=null, isRandom=false;
+var sol=[], player=[], R=0, C=0, curPuzzle=null, isRandom=false, boardUnique=true;
 var mode="fill", painting=false, paintVal=null, started=false, won=false;
 var seconds=0, timerId=null, hintsUsed=0, checksUsed=0, totalFilled=0;
 var bests={};
@@ -684,9 +684,103 @@ function parFor(size){ return size<=5?120 : size<=10?360 : 720; }
 function baseFor(size){ return size<=5?250 : size<=10?1000 : 2250; }
 function cleanFor(size){ return size<=5?100 : size<=10?400 : 900; }
 
-function loadPuzzle(p, randomGrid){
+// ---------- Random boards: keep only boards whose clues have ONE solution ----------
+// A purely random grid often has several clue-satisfying solutions (~26% in audit),
+// so generation re-rolls until a solver proves uniqueness. The solver enumerates
+// each row's clue-matching patterns top-to-bottom, pruning against column clues,
+// and stops at 2 solutions. Work is bounded three ways (node budget per board,
+// attempt cap, time deadline) so tapping Random never hangs; if the bounds are
+// ever hit, the fallback board is still winnable because checkWin accepts any
+// fill that satisfies every clue, and Check then reports lines instead of
+// flagging fills (see checkBtn).
+function patternsForClue(clue,n){
+  if(clue.length===1&&clue[0]===0) return [0];
+  var out=[];
+  (function rec(i,pos,mask){
+    if(i===clue.length){ out.push(mask); return; }
+    var len=clue[i], rest=0;
+    for(var j=i+1;j<clue.length;j++) rest+=clue[j]+1;
+    for(var s=pos;s+len+rest<=n;s++){
+      var m=mask;
+      for(var k=0;k<len;k++) m|=(1<<(n-1-(s+k)));
+      rec(i+1,s+len+1,m);
+    }
+  })(0,0,0);
+  return out;
+}
+function countSolutions(grid,cap,budget){
+  var rows=grid.length, cols=grid[0].length;
+  var rowClues=grid.map(cluesFor), colClues=[];
+  for(var c=0;c<cols;c++) colClues.push(cluesFor(grid.map(function(r){return r[c];})));
+  var colRuns=colClues.map(function(cl){ return (cl.length===1&&cl[0]===0)?[]:cl; });
+  // colSuffix[c][i] = fewest cells column c still needs from clue i onward
+  var colSuffix=colRuns.map(function(cl){
+    var s=new Array(cl.length+1).fill(0);
+    for(var i=cl.length-1;i>=0;i--) s[i]=cl[i]+(i<cl.length-1?1+s[i+1]:0);
+    return s;
+  });
+  var rowPats=rowClues.map(function(cl){ return patternsForClue(cl,cols); });
+  var count=0, nodes=0, aborted=false;
+  var colPos=new Array(cols).fill(0), colRun=new Array(cols).fill(0);
+  function dfs(r){
+    if(count>=cap||aborted) return;
+    if(++nodes>budget){ aborted=true; return; }
+    if(r===rows){
+      for(var c=0;c<cols;c++){
+        var cl=colRuns[c];
+        if(colRun[c]>0){ if(colPos[c]!==cl.length-1||colRun[c]!==cl[colPos[c]]) return; }
+        else if(colPos[c]!==cl.length) return;
+      }
+      count++; return;
+    }
+    var rowsLeft=rows-r-1;
+    for(var pi=0;pi<rowPats[r].length;pi++){
+      var mask=rowPats[r][pi];
+      var savedPos=colPos.slice(), savedRun=colRun.slice(), ok=true;
+      for(var cc=0;cc<cols;cc++){
+        var bit=(mask>>(cols-1-cc))&1, runs=colRuns[cc];
+        if(bit){
+          if(colPos[cc]>=runs.length||colRun[cc]+1>runs[colPos[cc]]){ ok=false; break; }
+          colRun[cc]++;
+        }else if(colRun[cc]>0){
+          if(colRun[cc]!==runs[colPos[cc]]){ ok=false; break; }
+          colPos[cc]++; colRun[cc]=0;
+        }
+        var need = colRun[cc]>0
+          ? (runs[colPos[cc]]-colRun[cc])+(colPos[cc]+1<runs.length?1+colSuffix[cc][colPos[cc]+1]:0)
+          : colSuffix[cc][colPos[cc]];
+        if(need>rowsLeft){ ok=false; break; }
+      }
+      if(ok) dfs(r+1);
+      colPos=savedPos; colRun=savedRun;
+      if(count>=cap||aborted) return;
+    }
+  }
+  dfs(0);
+  return {count:count, aborted:aborted};
+}
+function makeRandomGrid(size){
+  var deadline=Date.now()+300, fallback=null;
+  for(var attempt=0;attempt<60;attempt++){
+    var grid=[];
+    for(var r=0;r<size;r++){ var row=[]; for(var c=0;c<size;c++) row.push(Math.random()<0.55?1:0); grid.push(row); }
+    // avoid empty rows/cols making it trivial: nudge one cell in any empty line
+    for(var i=0;i<size;i++){
+      if(grid[i].every(function(v){return v===0;})) grid[i][Math.floor(Math.random()*size)]=1;
+      if(grid.every(function(row){return row[i]===0;})) grid[Math.floor(Math.random()*size)][i]=1;
+    }
+    if(!fallback) fallback=grid;
+    var res=countSolutions(grid,2,4000);
+    if(!res.aborted&&res.count===1) return {grid:grid, unique:true};
+    if(Date.now()>deadline) break;
+  }
+  return {grid:fallback, unique:false};
+}
+
+function loadPuzzle(p, randomGrid, unique){
   stopTimer(); seconds=0; started=false; won=false; hintsUsed=0; checksUsed=0; hoverR=hoverC=-1;
   curPuzzle=p; isRandom=!!randomGrid;
+  boardUnique = unique!==false; // hand-made puzzles are unique; random boards say so explicitly
   if(!isRandom) sel.value=p.id;
   sol = randomGrid || parseRows(p.rows);
   R=sol.length; C=sol[0].length;
@@ -771,8 +865,10 @@ function currentScore(finalWin){
 }
 function updateStats(){
   timeEl.textContent= practice ? "—" : fmt(seconds);
-  var done=0; for(var r=0;r<R;r++) for(var c=0;c<C;c++) if(sol[r][c]===1&&player[r][c]===1) done++;
-  progEl.textContent=(totalFilled?Math.round(done/totalFilled*100):0)+"%";
+  // Progress = squares filled vs squares the clues call for (every valid
+  // solution fills the same total, so this reaches 100% on any correct solve).
+  var done=0; for(var r=0;r<R;r++) for(var c=0;c<C;c++) if(player[r][c]===1) done++;
+  progEl.textContent=(totalFilled?Math.min(100,Math.round(done/totalFilled*100)):0)+"%";
   scoreEl.textContent= practice ? "—" : currentScore(won);
   hintCountEl.textContent= practice ? (hintsUsed?("· "+hintsUsed+" used · free"):"· free") : (hintsUsed?("· "+hintsUsed+" used"):"");
 }
@@ -803,9 +899,13 @@ function paintTarget(r,c){
   return 0;
 }
 function checkWin(){
-  for(var r=0;r<R;r++) for(var c=0;c<C;c++){
-    if(sol[r][c]===1 && player[r][c]!==1) return;
-    if(sol[r][c]===0 && player[r][c]===1) return;
+  // Win = every row and column satisfies its clues (the stated rule), NOT an
+  // exact match to the generated grid — a different fill that satisfies all
+  // clues is a correct solve and must win.
+  for(var r=0;r<R;r++) if(!lineDone(sol[r], player[r])) return;
+  for(var c=0;c<C;c++){
+    var col=sol.map(function(row){return row[c];}), pl=player.map(function(row){return row[c];});
+    if(!lineDone(col, pl)) return;
   }
   won=true; stopTimer();
   var key=curPuzzle.id;
@@ -880,17 +980,17 @@ document.querySelectorAll("[data-round]").forEach(function(b){
     var want = b.dataset.round==="practice";
     if(want===practice||!curPuzzle) return;
     practice=want; saveRound(); syncRoundBtns();
-    if(isRandom){ loadPuzzle(curPuzzle, sol); } else loadPuzzle(curPuzzle);
+    if(isRandom){ loadPuzzle(curPuzzle, sol, boardUnique); } else loadPuzzle(curPuzzle);
   });
 });
 sel.addEventListener("change",function(){
   var p=PUZZLES.find(function(x){return x.id===sel.value;}); if(p) loadPuzzle(p);
 });
 document.getElementById("newBtn").addEventListener("click",function(){
-  if(isRandom){ loadPuzzle(curPuzzle, sol); } else loadPuzzle(curPuzzle);
+  if(isRandom){ loadPuzzle(curPuzzle, sol, boardUnique); } else loadPuzzle(curPuzzle);
 });
 document.getElementById("againBtn").addEventListener("click",function(){
-  if(isRandom){ loadPuzzle(curPuzzle, sol); } else loadPuzzle(curPuzzle);
+  if(isRandom){ loadPuzzle(curPuzzle, sol, boardUnique); } else loadPuzzle(curPuzzle);
 });
 document.getElementById("nextBtn").addEventListener("click",function(){
   var list=puzzlesForDiff();
@@ -899,14 +999,9 @@ document.getElementById("nextBtn").addEventListener("click",function(){
 });
 document.getElementById("randomBtn").addEventListener("click",function(){
   var size=DIFFS[diff].size;
-  var grid=[]; for(var r=0;r<size;r++){ var row=[]; for(var c=0;c<size;c++) row.push(Math.random()<0.55?1:0); grid.push(row); }
-  // avoid empty rows/cols making it trivial: nudge one cell in any empty line
-  for(var i=0;i<size;i++){
-    if(grid[i].every(function(v){return v===0;})) grid[i][Math.floor(Math.random()*size)]=1;
-    if(grid.every(function(row){return row[i]===0;})) grid[Math.floor(Math.random()*size)][i]=1;
-  }
+  var made=makeRandomGrid(size); // re-rolls until the clues have one solution (bounded)
   var rp={id:"random-"+size+"-"+Date.now(), name:"Random · "+size+"×"+size, pic:"a mystery picture"};
-  sel.value=""; loadPuzzle(rp, grid);
+  sel.value=""; loadPuzzle(rp, made.grid, made.unique);
   msgEl.innerHTML= practice ? "<strong>Practice round.</strong> Random "+size+"×"+size+" board — no clock, no score, free hints and checks." : "Random "+size+"×"+size+" board generated. Timer starts on your first tap.";
 });
 document.getElementById("hintBtn").addEventListener("click",function(){
@@ -925,10 +1020,23 @@ document.getElementById("hintBtn").addEventListener("click",function(){
 document.getElementById("checkBtn").addEventListener("click",function(){
   if(won) return;
   checksUsed++;
+  var costTxt = practice ? "Check used (free in Practice)." : "Check used (−25).";
+  if(!boardUnique){
+    // Board not proven unique: a fill outside the generated grid may still
+    // satisfy every clue, so never flag fills — report matching lines instead.
+    var linesDone=0;
+    for(var lr=0;lr<R;lr++) if(lineDone(sol[lr], player[lr])) linesDone++;
+    for(var lc=0;lc<C;lc++){
+      var lcol=sol.map(function(row){return row[lc];}), lpl=player.map(function(row){return row[lc];});
+      if(lineDone(lcol, lpl)) linesDone++;
+    }
+    msgEl.innerHTML = costTxt+" <strong>"+linesDone+" of "+(R+C)+" lines</strong> already match their clues. Keep going — every row and column matching wins.";
+    updateStats();
+    return;
+  }
   var wrong=[];
   for(var r=0;r<R;r++) for(var c=0;c<C;c++) if(player[r][c]===1&&sol[r][c]===0) wrong.push([r,c]);
   wrong.forEach(function(rc){ var el=cellEl(rc[0],rc[1]); el.classList.add("wrong"); setTimeout(function(){ el.classList.remove("wrong"); },2600); });
-  var costTxt = practice ? "Check used (free in Practice)." : "Check used (−25).";
   msgEl.innerHTML = wrong.length
     ? costTxt+" <strong>"+wrong.length+" filled square"+(wrong.length===1?" is":"s are")+" wrong</strong> — outlined in red. Erase them and rethink those lines."
     : costTxt+" <strong>No wrong fills.</strong> Everything you've filled belongs in the picture — the rest is still to find.";
