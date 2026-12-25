@@ -989,6 +989,7 @@ body.playing .table-wrap .gv-left .scorebar{display:flex;flex-direction:column}
 const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
 const W=900,H=460, RAIL=36, PLAY={x:RAIL,y:RAIL,w:W-RAIL*2,h:H-RAIL*2}, BR=12.5, PR=20;
 const POCKETS=[{x:RAIL,y:RAIL},{x:W/2,y:RAIL-4},{x:W-RAIL,y:RAIL},{x:RAIL,y:H-RAIL},{x:W/2,y:H-RAIL+4},{x:W-RAIL,y:H-RAIL}];
+const POCKET_CAPTURE=PR+5; /* BATCHD-POOL-POCKET-2026-12-25: capture radius a touch wider than the drawn pocket (PR) — a ball whose centre passes within 25px of the pocket centre drops instead of rattling off the jaw (tester: dead-centre balls bouncing out / acting like they hit the corner). Still well inside ball+pocket visual overlap (12.5+20), so a ball passing 30px away does NOT get sucked in (simulated). */
 const COLORS={1:'#f6c90e',2:'#2456c8',3:'#d92b2b',4:'#6a2db5',5:'#f07d18',6:'#0f7a3d',7:'#7a2e1f',8:'#111',9:'#f6c90e',10:'#2456c8',11:'#d92b2b',12:'#6a2db5',13:'#f07d18',14:'#0f7a3d',15:'#7a2e1f',0:'#fff'};
 let balls=[], angle=-0.15, power=55, moving=false, turn='you', groups={you:null,ai:null}, ballInHand=false, shotsThisTurn=[], totalShots={you:0,ai:0}, gameOver=false, aiThinking=false;
 let spin={x:0,y:0}; /* SPIN-2026-11-29: the spin the player picked for the next shot (x: left/right english, y: top/back spin); shootCurrent copies it onto the cue ball and the dial returns to centre. */
@@ -1885,9 +1886,9 @@ function physics(){
       // pocket check could catch it, so a ball a few px off dead-centre
       // rattled off the jaw. The swept check tests the ball's whole path this
       // sub-step, so a fast ball can't skip over a pocket.
-      POCKETS.forEach(p=>{ if(segDist(px,py,b.x,b.y,p.x,p.y)<PR){ if(!b.pocketed){b.pocketed=true; b.vx=b.vy=0; b.sx=0; b.sy=0; lastPocketed.push(b); shotsThisTurn.push(b); poolOnPocket(b,p); /* POOL-CUSTOM-2026-12-01: sink + ripple + 8-ball/scratch effects */} } });
+      POCKETS.forEach(p=>{ if(segDist(px,py,b.x,b.y,p.x,p.y)<POCKET_CAPTURE){ /* BATCHD-POOL-POCKET-2026-12-25 */ if(!b.pocketed){b.pocketed=true; b.vx=b.vy=0; b.sx=0; b.sy=0; lastPocketed.push(b); shotsThisTurn.push(b); poolOnPocket(b,p); /* POOL-CUSTOM-2026-12-01: sink + ripple + 8-ball/scratch effects */} } });
       if(b.pocketed) return;
-      const topMouth=POCKETS.some(p=>p.y<H/2&&Math.abs(b.x-p.x)<PR), botMouth=POCKETS.some(p=>p.y>=H/2&&Math.abs(b.x-p.x)<PR), leftMouth=POCKETS.some(p=>p.x<W/2&&Math.abs(b.y-p.y)<PR), rightMouth=POCKETS.some(p=>p.x>=W/2&&Math.abs(b.y-p.y)<PR);
+      const topMouth=POCKETS.some(p=>p.y<H/2&&Math.abs(b.x-p.x)<POCKET_CAPTURE), botMouth=POCKETS.some(p=>p.y>=H/2&&Math.abs(b.x-p.x)<POCKET_CAPTURE), leftMouth=POCKETS.some(p=>p.x<W/2&&Math.abs(b.y-p.y)<POCKET_CAPTURE), rightMouth=POCKETS.some(p=>p.x>=W/2&&Math.abs(b.y-p.y)<POCKET_CAPTURE); /* BATCHD-POOL-POCKET-2026-12-25: rail gaps match the capture radius, so a ball over the mouth is never jaw-bounced back out before the capture check can take it. */
       var _bounced=false;
       if(b.x<PLAY.x+BR&&!leftMouth){b.x=PLAY.x+BR;b.vx=Math.abs(b.vx)*0.92;_bounced=true} if(b.x>PLAY.x+PLAY.w-BR&&!rightMouth){b.x=PLAY.x+PLAY.w-BR;b.vx=-Math.abs(b.vx)*0.92;_bounced=true}
       if(b.y<PLAY.y+BR&&!topMouth){b.y=PLAY.y+BR;b.vy=Math.abs(b.vy)*0.92;_bounced=true} if(b.y>PLAY.y+PLAY.h-BR&&!botMouth){b.y=PLAY.y+PLAY.h-BR;b.vy=-Math.abs(b.vy)*0.92;_bounced=true}
@@ -1896,6 +1897,8 @@ function physics(){
     });
     // collisions
     for(let i=0;i<balls.length;i++) for(let j=i+1;j<balls.length;j++){ const a=balls[i],b=balls[j]; if(a.pocketed||b.pocketed)continue; const dx=b.x-a.x, dy=b.y-a.y, d=Math.hypot(dx,dy); if(d>0&&d<BR*2){ const nx=dx/d, ny=dy/d, overlap=(BR*2-d)/2; a.x-=nx*overlap; a.y-=ny*overlap; b.x+=nx*overlap; b.y+=ny*overlap; const avx=a.vx,avy=a.vy,bvx=b.vx,bvy=b.vy; const p=2*((a.vx*nx+a.vy*ny)-(b.vx*nx+b.vy*ny))/2; a.vx-=p*nx; a.vy-=p*ny; b.vx+=p*nx; b.vy+=p*ny; clickSound(); /* SPIN-2026-11-29: follow/draw — on a real hit (p>0.5) the cue ball's top/back spin pushes it along its incoming direction (follow through, draw back); the spin halves at each contact. */ var _cue=a.n===0?a:(b.n===0?b:null); if(_cue&&_cue.sy&&p>0.5){var _pvx=_cue===a?avx:bvx,_pvy=_cue===a?avy:bvy,_ps=Math.hypot(_pvx,_pvy); if(_ps>1){_cue.vx+=_pvx/_ps*_cue.sy*1.4;_cue.vy+=_pvy/_ps*_cue.sy*1.4;_cue.sy*=0.5;}} } }
+    /* BATCHD-POOL-POCKET-2026-12-25: hanging-ball sweep. The swept check above only runs for balls with velocity, so a ball shoved over a pocket by collision separation (or left hanging with its centre over the hole) could sit dead-centre in the pocket without dropping. After collisions, any ball whose centre is over the drawn pocket drops. */ 
+    balls.forEach(b=>{ if(b.pocketed)return; POCKETS.forEach(p=>{ if(!b.pocketed&&Math.hypot(b.x-p.x,b.y-p.y)<PR+2){ b.pocketed=true; b.vx=b.vy=0; b.sx=0; b.sy=0; lastPocketed.push(b); shotsThisTurn.push(b); poolOnPocket(b,p); } }); });
   }
   draw();
   const stillMoving=balls.some(b=>!b.pocketed&&(b.vx!==0||b.vy!==0));
@@ -2216,11 +2219,11 @@ function aiShoot(){
   let targets=[];
   if(!groups.ai){ targets=balls.filter(b=>!b.pocketed&&b.n!==0&&b.n!==8); }
   else if(groupBalls(groups.ai).length>0){ targets=groupBalls(groups.ai); } else { targets=[balls.find(b=>b.n===8)]; }
-  if(!targets.length){ turn='you'; updateCards(); return; }
+  if(!targets.length){ turn='you'; power=playerPower.you; setPowerUI(power); updateCards(); return; } /* BATCHD-POOL-POWER-2026-12-25: hand back the human's own power if the AI bails */
   // choose target + pocket combo with best alignment
   let best=null;
   targets.forEach(t=>{ POCKETS.forEach(pk=>{ const ghostX=t.x - (pk.x-t.x)/Math.hypot(pk.x-t.x,pk.y-t.y)*BR*2*0.92; const ghostY=t.y - (pk.y-t.y)/Math.hypot(pk.x-t.x,pk.y-t.y)*BR*2*0.92; const distCue=Math.hypot(ghostX-c.x,ghostY-c.y); const distPocket=Math.hypot(pk.x-t.x,pk.y-t.y); const cut=Math.abs(Math.atan2(t.y-ghostY,t.x-ghostX)-Math.atan2(ghostY-c.y,ghostX-c.x)); const score=distCue+distPocket+cut*120; if(!best||score<best.score) best={t,pk,ghostX,ghostY,score}; }); });
-  if(!best){ turn='you'; return; }
+  if(!best){ turn='you'; power=playerPower.you; setPowerUI(power); return; } /* BATCHD-POOL-POWER-2026-12-25 */
   const noise = difficulty==='easy'?0.14 : difficulty==='normal'?0.055 : 0.018;
   // easy AI sometimes picks a random target
   if(difficulty==='easy'&&Math.random()<0.25){ best.t=targets[Math.floor(Math.random()*targets.length)]; }
@@ -2518,6 +2521,8 @@ function pfApplyState(st){
   if(c&&st.cue){ c.x=st.cue.x; c.y=st.cue.y; }
   if(st.shots){ totalShots.you=st.shots[me]||0; if(opp) totalShots.ai=st.shots[opp]||0; }
   turn=(st.turnUid===me)?'you':'ai';
+  /* BATCHD-POOL-POWER-2026-12-25: per-player power in friend matches. resolveTurn had switched the box to the opponent slot when your shot ended; applying their shot must hand YOUR last power back, not leave the opponent-slot value in the box (tester: power saved from last player, not own last shot). */
+  if(turn==='you'){ power=playerPower.you; setPowerUI(power); }
   moving=false;
   document.getElementById('placeHint').style.display=(ballInHand&&turn==='you')?'block':'none';
   updateCards(); draw();
@@ -3382,7 +3387,7 @@ pfBoot();
   var panels = [left, right].filter(function(p){ return !!p; });
   var cvEl = document.getElementById('cv');
   var tableWrap = document.querySelector('.table-wrap');
-  if(window.matchMedia && window.matchMedia('(max-width:1199px)').matches){
+  if((typeof window.matchMedia === 'function') && window.matchMedia('(max-width:1199px)').matches){ /* BATCHE-MATCHMEDIA-GUARD-2026-12-25 */
     if(left) left.classList.add('ov-collapsed');
     if(right) right.classList.add('ov-collapsed');
   }
