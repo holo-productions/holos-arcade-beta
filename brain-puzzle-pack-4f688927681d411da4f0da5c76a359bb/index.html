@@ -538,7 +538,13 @@ function pick(a){return a[Math.floor(Math.random()*a.length)]}
 /* BRAIN-REPEAT-FIX-2026-11-24: deal questions from a shuffled deck instead
    of picking with replacement, so the same question can't repeat until
    every item in the pool has been seen once (then the deck reshuffles).
-   Fixes Odd One Out / Pattern Pop / Clue Crack repeats within a session. */
+   Fixes Odd One Out / Pattern Pop / Clue Crack repeats within a session.
+   BRAIN-REPEAT-FIX2-2026-12-25: that alone still repeated within one game —
+   Pattern Pop's pool (6) was smaller than a Normal game (7 rounds; Hard is
+   10), and a partly-used deck carried into the next game, so the reshuffle
+   could deal a question already seen in that same game (Odd One Out on a
+   second game). Pools are now all >= 10 (the Hard round count) and
+   startGame() deals from fresh decks, so no question repeats within a game. */
 var decks={};
 function dealFrom(key,pool){var d=decks[key];if(!d||!d.length){d=shuffle(pool);decks[key]=d}return d.pop()}
 function setDiff(d){diff=d;localStorage.setItem('bpp_diff',d);renderDiff();renderGrid();updateStats()}
@@ -568,7 +574,9 @@ var ODD_SETS=[
  {items:['🍕','🍔','🌮','🍦'],odd:'🍦',why:'The ice cream is a dessert — the rest are main meals.'},
  {items:['🦁','🐯','🐆','🐘'],odd:'🐘',why:'The elephant is a herbivore — the rest are big cats.'},
  {items:['🌪️','🌧️','❄️','🌈'],odd:'🌈',why:'The rainbow is an effect of light — the rest are weather itself.'},
- {items:['🎸','🥁','🎺','🏓'],odd:'🏓',why:'Table tennis is a sport — the rest are instruments.'}
+ {items:['🎸','🥁','🎺','🏓'],odd:'🏓',why:'Table tennis is a sport — the rest are instruments.'},
+ {items:['🚑','🚒','🚓','🚀'],odd:'🚀',why:'The rocket goes to space — the rest are emergency vehicles that drive on roads.'},
+ {items:['🎹','🎻','🎺','📺'],odd:'📺',why:'The TV shows pictures — the rest are musical instruments.'}
 ];
 var CLUES=[
  {q:'I have wheels, pedals, and no engine. You ride me.',opts:['Bicycle','Motorbike','Train','Scooter with motor'],a:'Bicycle'},
@@ -578,7 +586,9 @@ var CLUES=[
  {q:'I am a season when leaves fall and the air turns crisp.',opts:['Autumn','Spring','Winter','Summer'],a:'Autumn'},
  {q:'You use me to see far away stars up close.',opts:['Telescope','Microscope','Mirror','Camera'],a:'Telescope'},
  {q:'I have keys but open no locks, and I make music.',opts:['Piano','Door','Computer','Map'],a:'Piano'},
- {q:'I am the only mammal that can truly fly.',opts:['Bat','Owl','Flying squirrel','Bee'],a:'Bat'}
+ {q:'I am the only mammal that can truly fly.',opts:['Bat','Owl','Flying squirrel','Bee'],a:'Bat'},
+ {q:'I have a neck but no head, and I hold drinks.',opts:['Bottle','Cup','Plate','Spoon'],a:'Bottle'},
+ {q:'I am round, I bounce, and you shoot me through a hoop.',opts:['Basketball','Soccer ball','Tennis ball','Golf ball'],a:'Basketball'}
 ];
 var SCENE=['🌳','🏠','☀️','🐶','🌷','🚗','🐱','⛅','🦋','🌻','🍄','🐦','🏡','🌈','🐝','🍎'];
 function genOdd(){var s=dealFrom('odd',ODD_SETS);return{type:'odd',q:'Which one does NOT belong?',items:shuffle(s.items),answer:s.odd,why:s.why}}
@@ -595,16 +605,22 @@ function genSeq(){
  var opts=new Set([answer]);while(opts.size<4){opts.add(answer+pick([-6,-3,-2,-1,1,2,3,4,6,10]))}
  return{type:'seq',q:'What number is missing?',shown:shown,opts:shuffle(Array.from(opts)),answer:answer,why:'The pattern leads to '+answer+'.'}
 }
-function genPattern(){
- var pats=[
+var PATTERNS=[
   {seq:['🔴','🔵','🔴','🔵','🔴'],ans:'🔵',opts:['🔵','🟢','🔴','🟡'],why:'Red, blue, red, blue… blue comes next.'},
   {seq:['⭐','⭐','🌙','⭐','⭐'],ans:'🌙',opts:['🌙','⭐','☀️','☁️'],why:'Two stars, one moon — repeating.'},
   {seq:['🔺','🔺','🔺','⬛','🔺','🔺'],ans:'🔺',opts:['🔺','⬛','🔵','⭐'],why:'Three triangles, then a square — the next set starts with triangles.'},
   {seq:['🍓','🍋','🍓','🍋','🍓'],ans:'🍋',opts:['🍋','🍓','🍇','🍊'],why:'Strawberry, lemon — alternating.'},
   {seq:['⬛','⬜','⬜','⬛','⬜'],ans:'⬜',opts:['⬜','⬛','🔴','🔵'],why:'One black, two white — repeating.'},
-  {seq:['🐾','🐾','🦴','🐾','🐾'],ans:'🦴',opts:['🦴','🐾','🐶','🐱'],why:'Two paws, one bone — repeating.'}
- ];
- var p=dealFrom('pattern',pats);
+  {seq:['🐾','🐾','🦴','🐾','🐾'],ans:'🦴',opts:['🦴','🐾','🐶','🐱'],why:'Two paws, one bone — repeating.'},
+  {seq:['🟣','🟣','🟠','🟣','🟣'],ans:'🟠',opts:['🟠','🟣','🟢','🔵'],why:'Two purple, one orange — repeating.'},
+  {seq:['🔶','🔷','🔶','🔷','🔶'],ans:'🔷',opts:['🔷','🔶','⬛','⭐'],why:'Orange diamond, blue diamond — alternating.'},
+  {seq:['🌞','🌞','🌞','🌜','🌞','🌞'],ans:'🌞',opts:['🌞','🌜','⭐','☁️'],why:'Three suns, then a moon — the next set starts with suns.'},
+  {seq:['🍎','🍎','🍌','🍌','🍎','🍎'],ans:'🍌',opts:['🍌','🍎','🍇','🍊'],why:'Two apples, two bananas — repeating.'},
+  {seq:['⬜','⬛','⬛','⬜','⬛'],ans:'⬛',opts:['⬛','⬜','🔴','🔵'],why:'One white, two black — repeating.'},
+  {seq:['🟩','🟨','🟨','🟩','🟨'],ans:'🟨',opts:['🟨','🟩','🟦','🟥'],why:'One green, two yellow — repeating.'}
+];
+function genPattern(){
+ var p=dealFrom('pattern',PATTERNS);
  return{type:'pattern',q:'What comes next in the pattern?',seq:p.seq,opts:shuffle(p.opts),answer:p.ans,why:p.why}
 }
 function genClue(){var c=dealFrom('clue',CLUES);return{type:'clue',q:c.q,opts:shuffle(c.opts),answer:c.a,why:'Only “'+c.a+'” fits every part of the clue.'}}
@@ -651,6 +667,7 @@ function switchToScored(){startGame(state.game||state.lastGame||'mix',false)}
 /* ---------- Play ---------- */
 function startMix(isPractice){startGame('mix',!!isPractice)}
 function startGame(id,isPractice){
+ decks={}; /* fresh decks every game: no question repeats within a game (BRAIN-REPEAT-FIX2-2026-12-25) */
  state.game=id;state.lastGame=id;state.practice=!!isPractice;state.lastPractice=!!isPractice;
  state.round=0;state.score=0;state.streak=0;state.bestStreak=0;state.correctCount=0;state.hintsUsed=0;state.hintShown=false;
  state.timeLeft=DIFFS[diff].time;
