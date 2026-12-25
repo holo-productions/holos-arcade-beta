@@ -3127,7 +3127,7 @@ setTimeout(function(){
    legacy account). The input copies the register form's "pick a Code
    Name" field — same .login-field look (label + dark input), free-text
    typing, never a pick-list or dropdown. Blocks hub entry until a name
-   is saved; sign-out is the escape hatch. No Owner Dash / Vault mention. */
+   is saved; sign-out is the escape hatch. No owner-only mention. */
 #codeNameOverlay{position:fixed;inset:0;z-index:310;display:none;align-items:center;justify-content:center;background:rgba(5,2,20,.92);padding:16px}
 #codeNameOverlay.open{display:flex}
 .code-name-card{width:100%;max-width:560px;max-height:calc(100dvh - 32px);overflow-y:auto;background:#0d0826;border:2px solid #3b2a7a;border-radius:16px;padding:22px 20px;box-shadow:0 18px 60px rgba(0,0,0,.6)}
@@ -10469,6 +10469,11 @@ setTimeout(function(){
     if(name === 'marble-run-3d' && !document.body.classList.contains('owner-signed-in')){ window.__holoHubStart = false; return; }
     /* LEARNING-RESTRICT-2026-12-25: deep-link backstop, silent. */
     if(window.HOLO_LEARNING_SLUGS && window.HOLO_LEARNING_SLUGS[name] && window.holoLearningRestricted && window.holoLearningRestricted()){ window.__holoHubStart = false; return; }
+    /* RECIPIENT-VIEW-2026-12-25: staged/unreleased games never open for
+       testers — deep links (#game/<slug>) included, not just the hidden
+       card. isHiddenGame covers the staged list (owner sees Marble Run
+       3D only; staged games stay hidden for everyone in the hub). */
+    if(window.isHiddenGame && window.isHiddenGame(name) && !(window.HOLO_LEARNING_SLUGS && window.HOLO_LEARNING_SLUGS[name])){ window.__holoHubStart = false; return; }
     /* ADVENT-HARD-GATE-2026-12-02: the Advent doors are date-gated, but the games
        themselves were not — a tester could open a future Advent game via its card,
        search, Shuffle, Game of the Day, or a #game/<slug> deep link. Hard-gate the
@@ -21502,7 +21507,8 @@ function renderTesterAuth(){
      (rules have no .read at the $toUid level -- probed 401), so
      they cannot Accept from the Friends panel until the rules add
      it (see firebase-rules-dms-update-2026-11-24.md). */
-  /* OWNER-ADD-MOM-2026-11-25 (Holo 2026-11-24 20:44): Mom registered as a real Firebase account — MamaBear, vernabreton@yahoo.ca, UID 5xKzeVygClW4Ev3eTWHOPrTOjpX2. Her Add button joins the seed. Kevin registered Nov 24 too but has no Code Name yet, so no button until he picks one. CODENAME-MAMABEAR-2026-11-25 (Holo 2026-11-25 07:52): Code Name changed honeybear → MamaBear (exact spelling); the Firebase record (/users, /usernames, Auth displayName) is updated separately — this seed + comment must match it. OWNER-ADD-DYLAN-2026-12-08 (Holo 2026-12-08): Dylan Siemens registered Dec 7 as Code Name rusteez, UID cDFtDVEMb7UL5gzSBydeBmVlT243; /users record backfilled and RUSTEEZ claimed Dec 8 — his Add button joins the seed. */
+  /* Owner-only seed list for the registered-tester Add buttons.
+     Details live in the owner records, not in page source. */
   window.holoOwnerTesters = {
     updated: '2026-12-08',
     testers: [
@@ -23343,6 +23349,7 @@ function renderTesterAuth(){
         if(removed[r.slug] && num(r.ts, 0) <= removed[r.slug]) return;
         seen[r.slug] = 1;
         if(window.holoAge18 && window.holoAge18.isAdultSlug && window.holoAge18.isAdultSlug(r.slug) && window.holoAge18.adultGamesVisible && !window.holoAge18.adultGamesVisible()) return;
+        if(window.isHiddenGame && window.isHiddenGame(r.slug)) return; /* RECIPIENT-VIEW-2026-12-25 */
         items.push(r);
       });
       items = items.slice(0, SHELF_MAX);
@@ -28214,6 +28221,12 @@ function renderTesterAuth(){
     try {
       if (typeof window.holoAdventGate === 'function' && window.holoAdventGate(slug)) return;
     } catch(e){}
+    /* RECIPIENT-VIEW-2026-12-25: the start pop-up itself must never open
+       for a game this recipient cannot see (18+ while hidden, Learning
+       for the restricted invite, staged/unreleased, owner-only) — a
+       deep link clicking the hidden card must not reveal title/desc/art. */
+    if(window.holoAge18 && window.holoAge18.isAdultSlug(slug) && !window.holoAge18.adultGamesVisible()){ try { window.holoAge18.showBlocked(); } catch(e){} return; }
+    if(window.isHiddenGame && window.isHiddenGame(slug)) return;
     currentSlug = slug; currentBtn = btn || document.querySelector('[data-game="' + slug + '"]');
     try { if(window.holoApplyXmasGame) window.holoApplyXmasGame(slug); } catch(e){} /* Christmas-games styling (candy cane + rotating background) — applied at menu open. */
     gmModeChanged = false; /* POPUP-STD-PHASE1-2026-11-29 (S1): a fresh menu open means no pick has changed yet — a stale true from an earlier menu (e.g. a rematch send) must not reload this game's frame on START. */
@@ -40729,7 +40742,7 @@ footer .fb-open small{display:none}
    registration. The popup blocks hub entry until a name is saved,
    but never traps the tester: a failed save shows the error + retry,
    a taken name shows the taken message, Sign out is the escape
-   hatch. No mention of the Owner Dash or the Vault anywhere here.
+   hatch. No owner-only mention anywhere here.
    Also runs once on load for a remembered session (a tester who
    never signs out again still gets the prompt on next visit). */
 (function(){
@@ -42648,7 +42661,7 @@ function collect(){
    the 6-tile Trophy Case grid from the 12:28 redesign lives in the
    games-hub SPACE file, not in this beta hub file — in this file the
    Trophy Case has always been the full #reviewsView page, and that
-   is what is restored here.) The Profile Vault button is untouched —
+   is what is restored here.) The profile owner button is untouched —
    it lives in the games-hub SPACE file (#profileView), not in this
    beta hub file at all, so this revert cannot affect it (restored in
    the space 14:16, owner-only, phone + desktop). The tour's step-9 prepare guards on
