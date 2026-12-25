@@ -207,3 +207,68 @@
     }
   }
 })();
+/* FIT-LAYER-2026-12-25 (Holo: "apps fit to size/resolution/device",
+   push yes Dec 25): shared responsive fit for every game page that
+   loads gate-guard.js. Append to shared/gate-guard.js as a second
+   IIFE so auth/nav above is untouched. Conservative by design:
+   - never clips tall games (no forced overflow:hidden on body;
+     tall/learning games keep vertical scroll until classified)
+   - no global box-sizing reset, no body width constraint
+   - fit off switch: localStorage 'holos-arcade-fit' = 'off'
+     (START-menu setting writes it; layer only reads) */
+(function () {
+  'use strict';
+  if (window.__holoFitLayer) return;
+  window.__holoFitLayer = true;
+  try {
+    if (localStorage.getItem('holos-arcade-fit') === 'off') return;
+  } catch (e) {}
+
+  /* Viewport: ensure viewport-fit=cover so safe-area insets work
+     (14 old-template games lack it). */
+  try {
+    var meta = document.querySelector('meta[name="viewport"]');
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.name = 'viewport';
+      meta.content = 'width=device-width, initial-scale=1, viewport-fit=cover';
+      (document.head || document.documentElement).appendChild(meta);
+    } else if (!/viewport-fit/.test(meta.content || '')) {
+      meta.content = (meta.content || 'width=device-width, initial-scale=1') + ', viewport-fit=cover';
+    }
+  } catch (e) {}
+
+  function inject() {
+    if (document.getElementById('holo-fit-css')) return;
+    var css = document.createElement('style');
+    css.id = 'holo-fit-css';
+    css.textContent =
+      /* No sideways scroll, ever (fit standard rule 1) */
+      'html,body{overflow-x:clip !important;max-width:100%}'
+      + 'img,video,canvas,svg{max-width:100%}'
+      + 'body{overscroll-behavior-y:none}'
+      /* Canvas play: dragging must not scroll the page */
+      + 'canvas{touch-action:none}'
+      /* Safe areas: gate nav pills below notch, clear of edges */
+      + '.holo-gate-nav{top:calc(8px + env(safe-area-inset-top,0px)) !important;'
+      + 'left:calc(8px + env(safe-area-inset-left,0px)) !important;'
+      + 'right:calc(8px + env(safe-area-inset-right,0px)) !important}'
+      /* Popups fit smallest phone, scroll inside, x stays visible */
+      + '[role="dialog"],.modal,.popup{max-height:92dvh;max-width:96vw}'
+      /* Landscape phone: compact titles so play area keeps height */
+      + '@media (max-height:500px) and (orientation:landscape){'
+      + 'h1{font-size:clamp(18px,4.5vh,28px) !important;margin:.2em 0 !important}'
+      + 'h2{font-size:clamp(15px,3.5vh,22px) !important;margin:.2em 0 !important}}'
+      /* Desktop blue side panels (standing rule): painted on html,
+         behind game content, never intercept taps */
+      + '@media (min-width:1200px){'
+      + 'html::before,html::after{content:"";position:fixed;top:0;bottom:0;'
+      + 'width:calc((100vw - 1100px)/2);z-index:0;pointer-events:none;'
+      + 'background:linear-gradient(180deg,#0b2a6b,#123a8f 55%,#0b2a6b)}'
+      + 'html::before{left:0}html::after{right:0}}';
+    (document.head || document.documentElement).appendChild(css);
+    document.documentElement.classList.add('holo-fit');
+  }
+  if (document.head) inject();
+  else document.addEventListener('DOMContentLoaded', inject);
+})();
