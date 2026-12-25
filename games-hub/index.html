@@ -23356,10 +23356,15 @@ function renderTesterAuth(){
       if(!res.ok){ setPending(true); return false; }
       var cloud = res.data;
       var merged = mergeSaves(local, isObj(cloud) ? cloud : null);
-      merged.updatedAt = Date.now();
-      var mergedJson = JSON.stringify(merged);
-      if(mergedJson !== JSON.stringify(local)) { try { applyLocal(merged); } catch(e){} }
+      /* FIREBASE-POLL-FIX-2026-12-25: compare EXCLUDING updatedAt (stamping it
+         first made the compare never match, so cloudSaves PATCHed every
+         minute even when nothing changed). Stamp only on a real change. */
+      var _cmp = {}; Object.keys(merged).forEach(function(k){ if(k !== 'updatedAt') _cmp[k] = merged[k]; });
+      var mergedJson = JSON.stringify(_cmp);
+      var _lcmp = {}; Object.keys(local || {}).forEach(function(k){ if(k !== 'updatedAt') _lcmp[k] = local[k]; });
+      if(mergedJson !== JSON.stringify(_lcmp)) { try { applyLocal(merged); } catch(e){} }
       if(mergedJson === _lastCloudJson && isObj(cloud)){ _lastPushAt = Date.now(); return true; }
+      merged.updatedAt = Date.now();
       return api('PATCH', '/users/' + encodeURIComponent(uid) + '/' + NODE, merged, !!opts.keepalive).then(function(ok){
         if(ok === null){ setPending(true); return false; }
         _lastCloudJson = mergedJson; _lastPushAt = Date.now(); setPending(false);
@@ -23495,7 +23500,7 @@ function renderTesterAuth(){
     document.addEventListener('visibilitychange', function(){ if(document.hidden){ try { pushNow({ force:true, keepalive:true }); } catch(e){} } });
     window.addEventListener('pagehide', function(){ try { pushNow({ force:true, keepalive:true }); } catch(e){} });
   } catch(e){}
-  try { setInterval(function(){ if(signedIn()) pushNow(); }, 60000); } catch(e){}
+  try { setInterval(function(){ if(!document.hidden && signedIn()) pushNow(); }, 300000); } catch(e){} /* FIREBASE-POLL-FIX-2026-12-25 */
   renderShelf();
   try { pushNow({ force:true }); } catch(e){}
 })();
@@ -30428,10 +30433,10 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
     }
   }
   function signedIn(){ var chip = document.getElementById('testerChip'); return !!(chip && !chip.hidden); }
-  function tick(){ if(signedIn()) refresh(); }
+  function tick(){ if(!document.hidden && signedIn()) refresh(); } /* FIREBASE-POLL-FIX-2026-12-25 */
   buildUI();
   try { new MutationObserver(function(){ var v = document.body.getAttribute('data-view'); if(v === 'inbox') refresh(); else if(readingId) closeMessage(false); }).observe(document.body, { attributes:true, attributeFilter:['data-view'] }); } catch(e){}
-  setInterval(tick, 60000);
+  setInterval(tick, 120000); /* FIREBASE-POLL-FIX-2026-12-25 */
   setTimeout(tick, 2500);
   window.holoInbox = { refresh:refresh, markRead:markRead, markAllRead:markAllRead, archiveItem:archiveItem, openMessage:openMessage, openRoom:openRoomDirect, closeMessage:closeMessage, section:function(){ return section; }, setSection:setSection, filter:inboxFilter, sendNotice:sendNotice, notifySelf:notifySelf, thankTester:thankTester, thankTesterMany:thankTesterMany, pluralThanksBody:thanksPluralBody, thankYouWording:THANK_YOU_WORDING, unreadCount:unreadCount, items:function(){ return items.slice(); } };
 })();
@@ -31069,7 +31074,7 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
   }
   buildUI();
   try { new MutationObserver(function(){ var v = document.body.getAttribute('data-view'); if(v === 'friends' || v === 'inbox'){ buildUI(); refresh(); } }).observe(document.body, { attributes:true, attributeFilter:['data-view'] }); } catch(e){}
-  setInterval(function(){ if(myUid()) refresh(); }, 60000);
+  setInterval(function(){ if(!document.hidden && myUid()) refresh(); }, 120000); /* FIREBASE-POLL-FIX-2026-12-25 */
   setTimeout(function(){ buildUI(); refresh(); }, 2500);
   setTimeout(function(){ try { refreshOwnGreeting(); } catch(e){} }, 1200); /* CODE-NAME-LIVE-RESOLVE-2026-11-25: greeting patch (see above) */
   window.holoFriends = { refresh:refresh, syncFriendNames:syncFriendNames, resolveLiveName:resolveLiveName, resolveLiveNameForCode:resolveLiveNameForCode, refreshLiveNames:refreshLiveNames, myName:myName, sendRequest:sendRequest, acceptRequest:acceptRequest, declineRequest:declineRequest, cancelRequest:cancelRequest, removeCloudFriend:removeCloudFriend, searchCloud:searchCloud, incoming:function(){ return incoming; }, cloudFriends:function(){ return cloudFriends; }, outgoing:function(){ return outgoing; } };
@@ -32442,7 +32447,7 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
     loadMessages();
     markRead();
     if(pollTimer) clearInterval(pollTimer);
-    pollTimer = setInterval(function(){ if(openTid) loadMessages(); }, 8000);
+    pollTimer = setInterval(function(){ if(!document.hidden && openTid) loadMessages(); }, 8000); /* FIREBASE-POLL-FIX-2026-12-25 */
     try { th.scrollIntoView(); } catch(e){}
   }
   function closeThread(){
@@ -32694,7 +32699,7 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
     }).observe(document.body, { attributes:true, attributeFilter:['data-view'] });
   } catch(e){}
   document.addEventListener('keydown', function(ev){ if(ev.key === 'Escape' && openTid) closeThread(); });
-  setInterval(function(){ ensureBadge(); if(myUid()) refresh(); }, 30000);
+  setInterval(function(){ ensureBadge(); if(!document.hidden && myUid()) refresh(); }, 120000); /* FIREBASE-POLL-FIX-2026-12-25 */
   setInterval(function(){ injectMessageButtons(); }, 5000);
   setTimeout(function(){ buildUI(); refresh(); injectMessageButtons(); }, 2500);
   function sendDuelInvite(){
@@ -35328,7 +35333,21 @@ body.duel-music-on #rcBubble{bottom:64px}
     if(ev.target && ev.target.closest && (ev.target.closest('.turn-play-menu') || ev.target.closest('.turn-play-btn'))) return;
     closePlayMenus();
   });
-  setInterval(function(){ if(myUid()) loadMatches(); }, 20000);
+  /* FIREBASE-POLL-FIX-2026-12-25 (Holo: fast only in live games, idle slow,
+     hidden pause): 20s tick, but idle hub fetches matches every 60s;
+     an open match, a game view, or Rooms keeps the fast 20s turn poll. */
+  var _lmTick = 0;
+  setInterval(function(){
+    if(document.hidden || !myUid()) return;
+    _lmTick++;
+    var live = !!openMid || (location.hash || '').indexOf('#game/') === 0 || document.body.getAttribute('data-view') === 'rooms';
+    if(live || _lmTick % 3 === 0) loadMatches();
+  }, 20000);
+  document.addEventListener('visibilitychange', function(){
+    if(document.hidden || !myUid()) return;
+    loadMatches();
+    try { if(window.holoRoomChat && window.holoRoomChat.refreshChatBadges) window.holoRoomChat.refreshChatBadges(); } catch(e){}
+  });
   setInterval(function(){ injectFriendCardButtons(); }, 5000);
   setTimeout(function(){ buildUI(); loadMatches(); injectFriendCardButtons(); }, 2500);
   window.addEventListener('hashchange', function(){ try { if((location.hash || '').indexOf('#game/tic-tac-toe') !== -1){ var pm = pendingMatchFromHash(); if(pm){ pendingOpenMid = pm; try { window.__spMatchOpenMid = pm; } catch(e){} /* START-POPUP-FIX-2026-11-27: a typed #game/<slug>?match=<mid> link is a match open — stamp the flag before its data lands. */ } loadMatches(); } } catch(e){} });
@@ -37286,7 +37305,17 @@ body.duel-music-on #rcBubble{bottom:64px}
   try {
     new MutationObserver(function(){ if(document.body.getAttribute('data-view') === 'rooms'){ roomsOpenOpp = null; renderRooms(); } }).observe(document.body, { attributes:true, attributeFilter:['data-view'] });
   } catch(e){}
-  setInterval(function(){ if(myUid()) refreshRooms(); }, 20000);
+  /* FIREBASE-POLL-FIX-2026-12-25: refreshRooms used to re-fetch all matches
+     every 20s on top of loadMatches' own 20s poll (double burn). Full
+     refresh now 60s; in Rooms view a local re-render every 20s keeps turn
+     labels fresh from the fast live poll above. Hidden = paused. */
+  var _rrTick = 0;
+  setInterval(function(){
+    if(document.hidden || !myUid()) return;
+    _rrTick++;
+    if(_rrTick % 3 === 0) refreshRooms();
+    else if(document.body.getAttribute('data-view') === 'rooms'){ renderRooms(); try { if(window.holoRoomChat) window.holoRoomChat.updateTurnIndicator(); } catch(e){} }
+  }, 20000);
   setTimeout(function(){ renderRooms(); refreshRooms(); }, 2500);
 
   window.holoRooms = {
@@ -38371,7 +38400,7 @@ body.rc-dock-on #notifyPopups{bottom:448px}
     markRead(mid);
     loadMessages(mid);
     if(b.pollTimer) clearInterval(b.pollTimer);
-    b.pollTimer = setInterval(function(){ if(boxes[mid]) loadMessages(mid); }, 8000);
+    b.pollTimer = setInterval(function(){ if(!document.hidden && boxes[mid]) loadMessages(mid); }, 8000); /* FIREBASE-POLL-FIX-2026-12-25 */
     syncBoxMenu(mid);
     syncBadges(); savePersist();
     /* Pool session fixes: no auto-focus on open (see above). */
@@ -38411,7 +38440,7 @@ body.rc-dock-on #notifyPopups{bottom:448px}
     markRead(mid);
     loadMessages(mid);
     if(b.pollTimer) clearInterval(b.pollTimer);
-    b.pollTimer = setInterval(function(){ if(boxes[mid]) loadMessages(mid); }, 8000);
+    b.pollTimer = setInterval(function(){ if(!document.hidden && boxes[mid]) loadMessages(mid); }, 8000); /* FIREBASE-POLL-FIX-2026-12-25 */
     syncBadges(); savePersist();
     try { if(window.holoSidePanels && typeof window.holoSidePanels.syncFab === 'function') window.holoSidePanels.syncFab(); } catch(e){} /* Pool session fixes: the bar is down now, so the floating Chat button shows again. */
     /* Pool session fixes: no auto-focus on restore (see openBox). */
@@ -38449,7 +38478,7 @@ body.rc-dock-on #notifyPopups{bottom:448px}
     markRead(mid);
     loadMessages(mid);
     if(sheetPollTimer) clearInterval(sheetPollTimer);
-    sheetPollTimer = setInterval(function(){ if(sheetMid) loadMessages(sheetMid); }, 8000);
+    sheetPollTimer = setInterval(function(){ if(!document.hidden && sheetMid) loadMessages(sheetMid); }, 8000); /* FIREBASE-POLL-FIX-2026-12-25 */
     renderSwitcher();
     syncBadges(); savePersist();
   }
@@ -38576,7 +38605,7 @@ body.rc-dock-on #notifyPopups{bottom:448px}
             refreshBoxHeader(o.mid);
             markRead(o.mid);
             loadMessages(o.mid);
-            b.pollTimer = setInterval(function(){ if(boxes[o.mid]) loadMessages(o.mid); }, 8000);
+            b.pollTimer = setInterval(function(){ if(!document.hidden && boxes[o.mid]) loadMessages(o.mid); }, 8000); /* FIREBASE-POLL-FIX-2026-12-25 */
           }
         }
       }
@@ -38597,7 +38626,15 @@ body.rc-dock-on #notifyPopups{bottom:448px}
 
   buildUI();
   loadMuted();
-  setInterval(function(){ if(myUid()){ refreshChatBadges(); updateTurnIndicator(); } }, 20000);
+  /* FIREBASE-POLL-FIX-2026-12-25: badge fetches 60s idle / 20s in Rooms,
+     hidden paused; the turn indicator is local-only and stays 20s. */
+  var _cbTick = 0;
+  setInterval(function(){
+    if(document.hidden || !myUid()) return;
+    _cbTick++;
+    updateTurnIndicator();
+    if(document.body.getAttribute('data-view') === 'rooms' || _cbTick % 3 === 0) refreshChatBadges();
+  }, 20000);
   setInterval(function(){ ensureIndicator(); }, 5000);
   setTimeout(function(){ buildUI(); refreshChatBadges(); updateTurnIndicator(); restorePersisted(); }, 2500);
   document.addEventListener('keydown', function(ev){
