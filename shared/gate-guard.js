@@ -103,9 +103,31 @@
       return !!code && code === atob('V0lOTklF');
     } catch (e) { return false; }
   }
+  /* RECIPIENT-VIEW-2026-12-25: staged/unreleased games (the hub's
+     HIDDEN_GAMES list) are not for testers yet — a direct link must
+     match the hub view, same as the Learning block above. Owner /
+     system sessions keep access for testing. Keep this list in sync
+     with window.HIDDEN_GAMES in games-hub: releasing a game means
+     deleting its slug in BOTH places. */
+  var HIDDEN_SLUGS = { 'sailboat-slalom':1,'wrestling-bout':1,'canoe-rapids':1,'sumo-slam':1,'top-down-racer':1,'carnival-fps':1,'table-tennis':1,'road-crossing':1,'foosball':1,'vending-machine':1,'escape-kitchen':1,'archery':1,'fruit-slice':1,'slingshot':1,'cops-and-robbers':1,'firefighter-rescue':1 };
+  function ownerSession(session) {
+    try {
+      if (session && String(session.role || '').toLowerCase() === 'owner') return true;
+      var em = String((session && session.email) || '').trim().toLowerCase();
+      if (em.indexOf('gizmo-') === 0) return true;
+      var fb = firebaseSession();
+      if (fb && String(fb.email || '').trim().toLowerCase().indexOf('gizmo-') === 0) return true;
+    } catch (e) {}
+    return false;
+  }
   try {
-    var __slug = String(window.location.pathname || '').replace(/^\/+|\/+$/g, '').split('/')[0] || '';
-    if (LEARNING_SLUGS[__slug] && learningRestricted(testerSession())) {
+    var __parts = String(window.location.pathname || '').replace(/^\/+|\/+$/g, '').split('/');
+    var __slug = __parts[__parts.length - 1] || '';
+    if (__slug === 'index.html') __slug = __parts[__parts.length - 2] || '';
+    var __sess = testerSession();
+    if (!__sess && firebaseSession()) __sess = { email: firebaseSession().email || '' };
+    if ((LEARNING_SLUGS[__slug] && learningRestricted(__sess)) ||
+        (HIDDEN_SLUGS[__slug] && !ownerSession(__sess))) {
       var __HUB = 'https://beta.holosarcade.ca/games-hub/';
       try {
         if (window.top && window.top !== window) { window.top.location.replace(__HUB); return; }
@@ -139,8 +161,10 @@
     function slugOf() {
       try {
         var p = String(window.location.pathname || '').replace(/^\/+|\/+$/g, '');
-        var first = p.split('/')[0] || '';
-        return first || 'games-hub';
+        var parts = p.split('/');
+        var last = parts[parts.length - 1] || '';
+        if (last === 'index.html') last = parts[parts.length - 2] || '';
+        return last || 'games-hub';
       } catch (e) { return 'games-hub'; }
     }
     function build() {
