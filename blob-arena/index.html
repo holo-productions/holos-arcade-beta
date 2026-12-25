@@ -708,7 +708,7 @@ dialog.pop26-shell::backdrop{background:rgba(10,6,32,.72)}
     </div>
     <p id="ovBest" style="font-weight:700"></p>
     <div class="close-row" style="justify-content:center">
-      <button class="btn primary big" id="btnAgain" type="button">↻ Play Again</button>
+      <button class="btn primary big" id="btnAgain" type="button">↻ START AGAIN</button>
       <button class="btn practice" id="btnOverPractice" type="button">🎓 Practice Round</button>
       <button class="btn" id="btnOverMenu" type="button">Menu</button>
     </div>
@@ -992,8 +992,8 @@ function makeBot(i, fresh){
   return {
     name:BOT_NAMES[i%BOT_NAMES.length], color:BOT_COLORS[i%BOT_COLORS.length],
     x:x, y:y, mass: fresh? d.botStart*rand(0.7,1.5) : rand(9, d.botStart*1.6),
-    vx:0, vy:0, tx:x, ty:y, think:rand(0,0.4), boost:false, dead:0, wob:rand(0,6.28),
-    stuckClock:0, lx:x, ly:y, escT:0, escX:x, escY:y
+    vx:0, vy:0, tx:x+(WORLD/2-x)*0.35, ty:y+(WORLD/2-y)*0.35, think:rand(0,0.4), boost:false, dead:0, wob:rand(0,6.28),
+    stuckClock:0, lx:x, ly:y, escT:0, escX:x, escY:y, chaseT:0, chaseOn:false /* BATCHC-2026-12-25 */
   };
 }
 
@@ -1182,6 +1182,7 @@ function botThink(b, dt){
     if(b.mass > o.mass*1.12 && dd<preyD){ prey=o; preyD=dd; }
   }
   b.boost=false;
+  b.chaseT-=dt; if(b.chaseT<=0){ b.chaseOn=Math.random()<d.botAggro; b.chaseT=b.chaseOn?0.8:0.35; } /* BATCHC sticky chase */
   var combat=false; /* fleeing or chasing: headings that may drive into a wall */
   if(b.escT>0){
     /* Committed escape heading (set when a wall reflection fired): hold it
@@ -1194,7 +1195,7 @@ function botThink(b, dt){
     b.tx=b.x+Math.cos(ta)*320; b.ty=b.y+Math.sin(ta)*320;
     if(threatD < Math.pow(myR+radiusOf(threat.mass)+90,2) && b.mass>16) b.boost=true;
     combat=true;
-  } else if(prey && Math.random()<d.botAggro && preyD < Math.pow(430,2)){
+  } else if(prey && b.chaseOn && preyD < Math.pow(430,2)){
     b.tx=prey.x; b.ty=prey.y;
     if(preyD<Math.pow(150,2) && b.mass>prey.mass*1.5 && b.mass>18) b.boost=true;
     combat=true;
@@ -1223,23 +1224,33 @@ function botThink(b, dt){
   if(combat){
     var dl=Math.hypot(b.tx-b.x, b.ty-b.y)||1;
     var dx=(b.tx-b.x)/dl, dy=(b.ty-b.y)/dl;
-    var nearL=b.x<150, nearR=b.x>WORLD-150, nearT=b.y<150, nearB=b.y>WORLD-150;
+    var nz=170+myR*0.5; /* BATCHC: big bots need earlier warning */
+    var nearL=b.x<nz, nearR=b.x>WORLD-nz, nearT=b.y<nz, nearB=b.y>WORLD-nz;
     var blockX=(nearL&&dx<0)||(nearR&&dx>0);
     var blockY=(nearT&&dy<0)||(nearB&&dy>0);
     if(blockX) dx=-dx;
     if(blockY) dy=-dy;
     if(blockX&&blockY){
       /* corner: both components reflected, bot darts back into open water */
-    } else if(blockX&&Math.abs(dy)<0.35){
-      dy=(b.y<WORLD/2?1:-1)*0.6;
-    } else if(blockY&&Math.abs(dx)<0.35){
-      dx=(b.x<WORLD/2?1:-1)*0.6;
+    } else if(blockX&&Math.abs(dy)<0.55){
+      dy=(b.y<WORLD/2?1:-1)*0.65; /* BATCHC: peel along wall toward centre half, not into corner */
+    } else if(blockY&&Math.abs(dx)<0.55){
+      dx=(b.x<WORLD/2?1:-1)*0.65;
     }
     if(blockX||blockY){
       var rl=Math.hypot(dx,dy)||1;
       b.tx=b.x+dx/rl*320; b.ty=b.y+dy/rl*320;
       /* commit to this escape heading for ~0.9s (see the escT branch above) */
       b.escX=b.tx; b.escY=b.ty; b.escT=0.9;
+    }
+  }
+  /* BATCHC-2026-12-25 separation: nudge target away from bots crowding
+     this one so a pack does not pile onto the same pellet/corner. */
+  if(b.escT<=0){
+    for(var si=0;si<bots.length;si++){
+      var so=bots[si]; if(so===b||so.dead) continue;
+      var sdx=b.x-so.x, sdy=b.y-so.y, sd=Math.hypot(sdx,sdy), want=myR+radiusOf(so.mass)+18;
+      if(sd>0.01&&sd<want){ var push=(want-sd)/want*70; b.tx+=sdx/sd*push; b.ty+=sdy/sd*push; }
     }
   }
   b.tx=Math.max(Rm, Math.min(WORLD-Rm, b.tx));
@@ -1249,13 +1260,19 @@ function botThink(b, dt){
      it is stuck: send it back toward the centre with a random sideways
      offset so it peels off the wall instead of re-pinning in the same spot. */
   b.stuckClock+=dt;
-  if(b.stuckClock>=0.6){
+  if(b.stuckClock>=0.5){
     var moved=dist2(b.x,b.y,b.lx,b.ly);
     var want=Math.hypot(b.tx-b.x, b.ty-b.y);
-    if(moved < 30*30 && want>80){
+    if(moved < 42*42 && want>90){
+      /* BATCHC-2026-12-25: commit this escape via escT (like the wall
+         reflection). Before, only tx/ty+think were set, so a fleeing or
+         chasing bot overwrote the escape target on the very next frame
+         and stayed pinned. Also kill wall-ward velocity so it peels off. */
       var ra=Math.atan2(WORLD/2-b.y, WORLD/2-b.x)+rand(-0.8,0.8);
       b.tx=Math.max(Rm, Math.min(WORLD-Rm, b.x+Math.cos(ra)*420));
       b.ty=Math.max(Rm, Math.min(WORLD-Rm, b.y+Math.sin(ra)*420));
+      b.escX=b.tx; b.escY=b.ty; b.escT=1.0;
+      b.vx=Math.cos(ra)*90; b.vy=Math.sin(ra)*90;
       b.think=Math.max(b.think, 0.8);
     }
     b.lx=b.x; b.ly=b.y; b.stuckClock=0;
