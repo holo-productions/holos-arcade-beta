@@ -172,6 +172,7 @@ body[data-art="golden"] .bulb circle.core{stroke:#fff6de;stroke-width:2.5}
   <span class="chip bad" id="hudCross">Tangles <b>–</b></span>
   <span class="chip" id="hudPar">3★ ≤ <b>–</b></span>
   <span class="chip" id="hudStars">★ <b>0</b></span>
+  <span class="chip" id="timerChip" hidden>⏱ <b id="timerText">0:00</b></span>
   <button class="icon" id="muteBtn" aria-label="Music and sound on or off">🔔</button>
   <button class="icon" id="howBtn2" aria-label="How to Play">?</button>
  </header>
@@ -218,13 +219,14 @@ body[data-art="golden"] .bulb circle.core{stroke:#fff6de;stroke-width:2.5}
   <div class="overlay" id="menu"><div class="card">
    <div class="lights" aria-hidden="true"><span class="r">●</span><span class="y">●</span><span class="g">●</span><span class="b">●</span><span class="r">●</span><span class="y">●</span><span class="g">●</span><span class="b">●</span><span class="r">●</span></div>
    <h2>Tree Light Untangle</h2>
-   <p>Untangle the lights and light up the tree! Fewer moves = more stars. No timer.</p>
+   <p>Untangle the lights and light up the tree! Fewer moves = more stars. Timer is optional and off by default.</p>
    <div class="row" role="group" aria-label="Difficulty">
     <button class="pick" data-diff="gentle" aria-pressed="true">Gentle</button>
     <button class="pick" data-diff="next" aria-pressed="false">Next</button>
     <button class="pick" data-diff="harder" aria-pressed="false">Harder</button>
    </div>
-   <div class="row" id="levelRow"><span class="lbl">LEVEL — finish one to unlock the next</span></div>
+   <div class="row"><button class="pick" id="timerBtn" aria-pressed="false">⏱ Timer: Off</button></div>
+    <div class="row" id="levelRow"><span class="lbl">LEVEL — finish one to unlock the next</span></div>
    <div class="row" id="carolRow"><span class="lbl">🎵 CAROL MUSIC</span></div>
    <div class="row" id="bulbRow"><span class="lbl">💡 BULBS — earn ★ to unlock</span></div>
    <div class="row" id="artRow"><span class="lbl">🎨 ART STYLE</span></div>
@@ -254,7 +256,7 @@ body[data-art="golden"] .bulb circle.core{stroke:#fff6de;stroke-width:2.5}
    Each bulb you move counts 1 move. A hint costs 1 move (free in Practice).<br>
    Fewer moves = more stars. Stars unlock new bulbs and the deluxe topper.<br>
    Finish a level to unlock the next. Beat your best moves on every level.<br>
-   Practice: no stars, no score saved, hints free. No timer, ever.</p>
+   Practice: no stars, no score saved, hints free.<br>⏱ Timer is optional and off by default — turn it on in the menu for a generous countdown. Time up is gentle: stars you earned are kept and you can keep untangling.</p>
    <div class="row"><button class="start" id="rulesClose" style="padding:10px 30px;font-size:16px">Close</button></div>
   </div></div>
 
@@ -498,7 +500,7 @@ $('scene').addEventListener('pointerup',function(){
  if(crossCount===0&&playing)win();
 });
 function win(){
- playing=false;stopMusic();$('music').hidden=true;sfx('win');
+ playing=false;stopTimer();stopMusic();$('music').hidden=true;sfx('win');
  var stars=moves<=par3()?3:(moves<=par2()?2:1);
  var lines=[],newUnlocks=[];
  if(practice){
@@ -522,7 +524,7 @@ function win(){
  setTimeout(function(){$('done').hidden=false;},650);
 }
 /* menu building */
-function buildMenu(){
+function buildMenu(){syncTimerBtn();
  var lr=$('levelRow');lr.querySelectorAll('.pick').forEach(function(b){b.remove();});
  LEVELS.forEach(function(L,i){
   var lv=i+1,b=document.createElement('button');b.className='pick small';
@@ -598,17 +600,36 @@ document.querySelectorAll('[data-diff]').forEach(function(b){
   buildMenu();
  };
 });
+/* OPTIONAL-TIMER-2026-12-25 (Holo Dec 18 pick): off by default, generous
+   per-level countdown, gentle time-up (stars kept, keep untangling).
+   Never runs in Practice. */
+var timerOn=false;try{timerOn=localStorage.getItem('tree-light-timer')==='1'}catch(e){}
+var timerInt=null,timeLeft=0;
+function fmtTime(s){return Math.floor(s/60)+':'+('0'+(s%60)).slice(-2)}
+function timerSecs(){return LEVELS[level-1].n*25}
+function stopTimer(){if(timerInt)clearInterval(timerInt);timerInt=null;var ch=$('timerChip');if(ch)ch.hidden=true}
+function startTimer(){stopTimer();if(!timerOn||practice)return;
+ timeLeft=timerSecs();$('timerChip').hidden=false;$('timerText').textContent=fmtTime(timeLeft);
+ timerInt=setInterval(function(){
+  if(!playing||$('how').hidden===false||$('rules').hidden===false)return;
+  timeLeft--;if(timeLeft<=0){timeLeft=0;$('timerText').textContent='0:00';clearInterval(timerInt);timerInt=null;
+   sfx('pop');var ht=$('hudCross');if(ht)ht.title="Time's up — stars kept, keep untangling!";return}
+  $('timerText').textContent=fmtTime(timeLeft)},1000)}
+function syncTimerBtn(){var b=$('timerBtn');if(!b)return;b.setAttribute('aria-pressed',timerOn?'true':'false');
+ b.textContent=timerOn?('⏱ Timer: On · '+fmtTime(timerSecs())):'⏱ Timer: Off'}
 function startGame(isPractice){
  practice=!!isPractice;playing=true;
  $('menu').hidden=true;$('done').hidden=true;$('how').hidden=true;$('rules').hidden=true;$('music').hidden=true;
- scramble();audio();playCarol();
+ scramble();audio();playCarol();startTimer();
  if(!save.seenHow){save.seenHow=true;persist();openHow();}
 }
+$('timerBtn').onclick=function(){timerOn=!timerOn;try{localStorage.setItem('tree-light-timer',timerOn?'1':'0')}catch(e){}syncTimerBtn()};
+syncTimerBtn();
 $('startBtn').onclick=function(){startGame(false);};
 $('practiceBtn').onclick=function(){startGame(true);};
 $('nextBtn').onclick=function(){if(level<LEVELS.length)level++;buildMenu();startGame(practice);};
 $('replayBtn').onclick=function(){startGame(practice);};
-function toMenu(){playing=false;stopMusic();$('done').hidden=true;$('how').hidden=true;$('rules').hidden=true;$('music').hidden=true;buildMenu();$('menu').hidden=false;}
+function toMenu(){playing=false;stopTimer();stopMusic();$('done').hidden=true;$('how').hidden=true;$('rules').hidden=true;$('music').hidden=true;buildMenu();$('menu').hidden=false;}
 $('menuBtn').onclick=toMenu;$('barMenuBtn').onclick=toMenu;
 function exitGame(){stopMusic();if(history.length>1)history.back();else window.location.href='../games-hub/index.html';}
 $('exitBtn').onclick=exitGame;$('doneExit').onclick=exitGame;
