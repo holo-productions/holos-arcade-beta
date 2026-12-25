@@ -359,7 +359,8 @@ body[data-art="cabin"] .dots{color:#ffd98a}
    <span class="chip">🍪 Order <b id="hudOrder">–</b></span>
    <span class="chip">⭐ <b id="hudStars">0</b></span>
    <span class="chip hidePhone">Tray <b id="hudTray">0/4</b></span>
-   <span class="chip" id="practiceTag" hidden>PRACTICE</span>
+   <span class="chip" id="timerChip" hidden>⏱ <b id="timerText">0:00</b></span>
+    <span class="chip" id="practiceTag" hidden>PRACTICE</span>
    <span class="chip" id="freeTag" hidden>🎨 FREE CREATE</span>
    <span class="sp"></span>
    <button class="icon" id="howBtn" aria-label="How to Play">?</button>
@@ -434,6 +435,8 @@ body[data-art="cabin"] .dots{color:#ffd98a}
      <button class="choice" data-diff="normal">Normal · 4 items</button>
      <button class="choice" data-diff="hard">Hard · 5 items</button>
     </div>
+    <div class="menuLbl">⏱ Timer (optional)</div>
+    <div class="row"><button class="choice" id="timerBtn" aria-pressed="false">⏱ Timer: Off</button></div>
     <div class="menuLbl">🎵 Carol music</div>
     <div class="row carolRow" id="carolRow">
      <button class="choice" data-carol="jingle">🔔 Jingle Bells</button>
@@ -479,7 +482,7 @@ body[data-art="cabin"] .dots{color:#ffd98a}
      🎨 Finish the tray goal (4 orders) to unlock Free Create — decorate anything, no checklist!<br>
      ↩ Undo and 🧹 Clear top fix mistakes. Nothing can fail — take your time.<br>
      🎵 Pick your carol in the menu or the pause screen (Ⅱ) anytime.<br>
-     Practice never saves stars or unlocks.
+     Practice never saves stars or unlocks.<br>⏱ Timer is optional and off by default — turn it on in the menu for a generous per-order countdown. Time up is gentle: stars you earned are kept and you can keep decorating.
     </div>
     <button class="big" id="closeRules">BACK</button>
    </div>
@@ -526,7 +529,7 @@ var Q=new URLSearchParams(location.search);
 var practice=Q.get('practice')==='1';
 var hubStart=Q.get('hubstart')==='1'||Q.get('solo')==='1';
 var LS={diff:'cookie-decorator-diff',carol:'cookie-decorator-carol',sound:'cookie-decorator-sound',art:'cookie-decorator-art',
- how:'cookie-decorator-howto-seen',stars:'cookie-decorator-stars',unlocks:'cookie-decorator-unlocks',free:'cookie-decorator-free'};
+ how:'cookie-decorator-howto-seen',stars:'cookie-decorator-stars',unlocks:'cookie-decorator-unlocks',free:'cookie-decorator-free',timer:'cookie-decorator-timer'};
 function lsGet(k,d){try{var v=localStorage.getItem(k);return v===null?d:v}catch(e){return d}}
 function lsSet(k,v){if(practice)return;try{localStorage.setItem(k,v)}catch(e){}}
 var $=function(id){return document.getElementById(id)};
@@ -856,6 +859,22 @@ function renderTools(){
 function renderAll(){renderCookie();renderChecklist();renderTray();renderTools()}
 
 /* ---------- flow ---------- */
+/* OPTIONAL-TIMER-2026-12-25 (Holo Dec 18 pick): off by default, generous
+   per-order countdown, gentle time-up (stars kept, keep decorating).
+   Never runs in Practice or Free Create. */
+var timerOn=lsGet(LS.timer,'0')==='1',timerInt=null,timeLeft=0;
+var TIMER_SECS={easy:180,normal:240,hard:300};
+function fmtTime(s){return Math.floor(s/60)+':'+('0'+(s%60)).slice(-2)}
+function stopTimer(){if(timerInt)clearInterval(timerInt);timerInt=null;$('timerChip').hidden=true}
+function startTimer(){stopTimer();if(!timerOn||practice||mode!=='order')return;
+ timeLeft=TIMER_SECS[diff]||240;$('timerChip').hidden=false;$('timerText').textContent=fmtTime(timeLeft);
+ timerInt=setInterval(function(){
+  if($('paused').hidden===false||$('served').hidden===false||$('how').hidden===false||!started)return;
+  timeLeft--;if(timeLeft<=0){timeLeft=0;$('timerText').textContent='0:00';clearInterval(timerInt);timerInt=null;
+   banner("⏱ Time's up — stars you earned are kept! Keep decorating, no rush. 🎄");return}
+  $('timerText').textContent=fmtTime(timeLeft)},1000)}
+function syncTimerBtn(){var b=$('timerBtn');if(!b)return;b.setAttribute('aria-pressed',timerOn?'true':'false');
+ b.classList.toggle('sel',timerOn);b.textContent=timerOn?('⏱ Timer: On · '+fmtTime(TIMER_SECS[diff]||240)+' per order'):'⏱ Timer: Off'}
 function startOrder(idx){
  orderIdx=idx;order=makeOrder(idx);mode='order';
  cookie={shape:'round',icing:'white',tops:[]};
@@ -863,17 +882,18 @@ function startOrder(idx){
  $('orderTitle').textContent='🎄 '+order.customer;
  $('orderSub').textContent='Order '+(idx+1)+' — tick every item, then serve!';
  $('hint').textContent='Pick a shape + icing, then tap the cookie to decorate!';
- renderAll();
+ renderAll();startTimer();
 }
 function startFree(){
  mode='free';cookie={shape:'star',icing:'pink',tops:[]};tool='sprinkles';
  $('orderTitle').textContent='🎨 Free Create';
  $('orderSub').textContent='No checklist — decorate anything you like!';
  $('hint').textContent='Free Create! Tap the cookie to add candies.';
- renderAll();
+ renderAll();stopTimer();
 }
 function serve(){
  if(mode!=='order'||!order)return;
+ stopTimer();
  for(var i=0;i<order.items.length;i++)if(!itemDone(order.items[i]))return;
  /* stars: 1 serve +1 no extra candy types +1 neat counts */
  var wanted={},neat=true;
@@ -1005,11 +1025,11 @@ $('pauseBtn').onclick=function(){if(started)$('paused').hidden=false};
 $('resumeBtn').onclick=function(){$('paused').hidden=true};
 $('pauseMenu').onclick=function(){$('paused').hidden=true;showMenu()};
 $('exitBtn').onclick=function(){banner('👋 Use the Arcade hub to exit — see you soon!')};
-function showMenu(){started=false;mode='menu';$('menu').hidden=false;syncMenu();renderTray()}
+function showMenu(){started=false;mode='menu';stopTimer();$('menu').hidden=false;syncMenu();renderTray()}
 function syncMenu(){
  document.querySelectorAll('#diffRow .choice').forEach(function(b){b.classList.toggle('sel',b.getAttribute('data-diff')===diff)});
  document.querySelectorAll('.carolRow .choice').forEach(function(b){b.classList.toggle('sel',b.getAttribute('data-carol')===carol)});
- $('muteBtn').textContent=soundOn?'♪':'✕';
+ $('muteBtn').textContent=soundOn?'♪':'✕';syncTimerBtn();
 }
 document.querySelectorAll('#diffRow .choice').forEach(function(b){
  b.onclick=function(){diff=b.getAttribute('data-diff');lsSet(LS.diff,diff);syncMenu()}});
@@ -1019,6 +1039,7 @@ document.querySelectorAll('.carolRow .choice').forEach(function(b){
   syncMenu();playCarol()}});
 document.querySelectorAll('#artRow .choice').forEach(function(b){
  b.onclick=function(){applyArt(b.getAttribute('data-art'),true)}});
+$('timerBtn').onclick=function(){timerOn=!timerOn;lsSet(LS.timer,timerOn?'1':'0');syncTimerBtn()};
 $('muteBtn').onclick=function(){soundOn=!soundOn;lsSet(LS.sound,soundOn?'1':'0');syncMenu();
  if(soundOn)playCarol();else stopMusic()};
 function begin(){
