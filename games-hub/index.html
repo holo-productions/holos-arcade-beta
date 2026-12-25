@@ -32220,10 +32220,22 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
      DM-UNARCHIVE-REPLY-2026-11-24: the archived value is the archive time (ms), not `true` — a reply that lands after that time brings the thread back to the Inbox. Older entries stored `true`; they are treated as archived at an unknown time, so any unread reply brings them back. */
   function toggleArchive(tid, on){
     var uid = myUid(); if(!uid || !tid) return;
-    if(on){ var now = Date.now(); archived[tid] = now; api('PUT', '/users/' + encodeURIComponent(uid) + '/dmArchived/' + encodeURIComponent(tid), now); }
-    else { delete archived[tid]; api('DELETE', '/users/' + encodeURIComponent(uid) + '/dmArchived/' + encodeURIComponent(tid)); }
+    /* DM-ARCHIVE-STAYS-2026-12-25: verify the write landed. Fire-and-forget
+       meant a failed save looked archived, then the next refresh quietly
+       brought the thread back ("archived DMs do not stay archived"). */
+    var prev = archived[tid];
+    var req;
+    if(on){ var now = Date.now(); archived[tid] = now; req = api('PUT', '/users/' + encodeURIComponent(uid) + '/dmArchived/' + encodeURIComponent(tid), now); }
+    else { delete archived[tid]; req = api('DELETE', '/users/' + encodeURIComponent(uid) + '/dmArchived/' + encodeURIComponent(tid)); }
     if(openTid === tid && on) closeThread();
     renderList(); syncBadge(); syncDmVisibility(); updateThreadMenu();
+    req.then(function(r){
+      if(r === null){
+        if(prev === undefined) delete archived[tid]; else archived[tid] = prev;
+        renderList(); syncBadge(); syncDmVisibility(); updateThreadMenu();
+        toast(on ? 'That chat did not archive — try again, agent.' : 'That chat did not unarchive — try again, agent.');
+      }
+    });
   }
 
   function refresh(){
@@ -32286,13 +32298,14 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
           var preview = (last.kind === 'sticker') ? ('[sticker:' + (last.sticker || '') + ']') : (String(last.text || '') === DUEL_INVITE_TEXT) ? DUEL_INVITE_PREVIEW : String(last.text || '');
           var entry = threads[tid];
           if(!entry){
-            entry = { withUid: fuid, withName: friendName(fuid), lastMessageAt: last.createdAt || Date.now(), lastPreview: preview, lastKind: last.kind || 'text', unread: unread };
+            entry = { withUid: fuid, withName: friendName(fuid), lastMessageAt: last.createdAt || Date.now(), lastPreview: preview, lastKind: last.kind || 'text', unread: unread, lastFromUid: last.fromUid };
             if(last.sticker) entry.lastSticker = last.sticker;
             threads[tid] = entry;
             api('PUT', '/users/' + encodeURIComponent(uid) + '/dmInbox/' + encodeURIComponent(tid), entry);
           } else {
             /* listed thread: refresh preview/time from live messages; unread stays as stored — markRead owns it */
             entry.lastMessageAt = last.createdAt || entry.lastMessageAt;
+            entry.lastFromUid = last.fromUid; /* DM-ARCHIVE-STAYS-2026-12-25 */
             entry.lastPreview = preview;
             entry.lastKind = last.kind || 'text';
             if(last.sticker) entry.lastSticker = last.sticker; else delete entry.lastSticker;
@@ -32307,7 +32320,12 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
         var t = threads[tid] || {};
         if((t.unread || 0) <= 0) return;
         var at = archived[tid];
-        if(at === true || (typeof at === 'number' && (t.lastMessageAt || 0) > at)) toggleArchive(tid, false);
+        /* DM-ARCHIVE-STAYS-2026-12-25: legacy entries stored `true` (no
+           archive time) used to unarchive on ANY unread at refresh, so
+           those chats never stayed archived. Migrate them to now instead;
+           only a genuinely new partner message brings a thread back. */
+        if(at === true){ archived[tid] = Date.now(); var uid2 = myUid(); if(uid2) api('PUT', '/users/' + encodeURIComponent(uid2) + '/dmArchived/' + encodeURIComponent(tid), archived[tid]); return; }
+        if(typeof at === 'number' && (t.lastMessageAt || 0) > at && t.lastFromUid && t.lastFromUid !== myUid()) toggleArchive(tid, false);
       });
       buildUI(); renderList(); syncBadge(); syncDmVisibility();
       /* NOTIFY-POPUP-2026-11-25: new-thread hook for the bottom-right pop-up — the pop-up module diffs thread unread counts for fresh DMs. Detection only; never edits threads. */
