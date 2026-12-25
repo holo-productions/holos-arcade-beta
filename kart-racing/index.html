@@ -766,7 +766,8 @@ function makeKart(i,isPlayer){
   return {i:i,player:!!isPlayer,name:NAMES[i],color:COLORS[i],x:px,y:py,angle:ang,speed:0,
     lastIdx:idx,prog:0,lap:1,finished:false,finishTime:0,lapStart:0,curLapTime:0,bestLap:0,
     passedMid:false,lastSafe:{x:px,y:py,angle:ang,idx:idx},safeTimer:0,
-    lane:isPlayer?0:[-32,-21,-11,0,11,21,32][i-1],stuckT:0,stuckAcc:0,stuckMark:0,
+    lane:isPlayer?0:[-38,-26,-13,0,13,26,38][i-1],stuckT:0,stuckAcc:0,stuckMark:0,
+    aiSkill:isPlayer?1:(0.95+Math.random()*0.10), /* BATCHC-2026-12-25: identical top speeds kept the pack clumped forever */
     aiSeed:Math.random()*1000, wobble:(Math.random()-0.5), boost:0, boosting:false,
     item:null, shieldT:0, spinT:0, turboT:0, itemDelay:0};
 }
@@ -956,9 +957,9 @@ function stepKart(k,dt,input){
   if(k.shieldT>0) k.shieldT-=dt;
   if(k.turboT>0) k.turboT-=dt;
   var onTrack = nearestIdx(k.x,k.y).dist <= TRACK_HALF+8;
-  var maxF = k.player? 215 : DIFF[difficulty].aiTop;
+  var maxF = k.player? 215 : DIFF[difficulty].aiTop*(k.aiSkill||1);
   var maxR = -60;
-  var accel = k.player? 150 : DIFF[difficulty].aiAccel;
+  var accel = k.player? 150 : DIFF[difficulty].aiAccel*(k.aiSkill||1);
   if(!k.player && player && !isPractice){
     var diffProg=totalProg(player)-totalProg(k);
     var rb=DIFF[difficulty].rubber;
@@ -1031,16 +1032,24 @@ function stepKart(k,dt,input){
   }
   k.lastIdx=idx;
   k.safeTimer+=dt;
-  if(onTrack && k.safeTimer>1.2 && Math.abs(k.speed)>20){ k.lastSafe={x:k.x,y:k.y,angle:k.angle,idx:idx}; k.safeTimer=0; }
+  if(onTrack && k.safeTimer>1.2 && Math.abs(k.speed)>20 && totalProg(k)>(k.lastSafe.prog||0)+3){ k.lastSafe={x:k.x,y:k.y,angle:k.angle,idx:idx,prog:totalProg(k)}; k.safeTimer=0; } /* BATCHC: don't save a pinned spot as 'safe' */
   if(!k.player && !k.finished){
     k.stuckAcc+=dt;
     if(k.stuckAcc>=1){
       var dp=totalProg(k)-k.stuckMark;
-      if(dp<1.5 && Math.abs(k.speed)<30){ k.stuckT++; } else { k.stuckT=0; }
+      /* BATCHC-2026-12-25: progress only, NO speed condition. A kart pinned
+         at the canvas edge or in a pack keeps accelerating in place
+         (speed 80+), so the old |speed|<30 gate meant stuckT never fired
+         and it sat there forever (sim: 8s pinned, no reset). ~1.5 idx/s
+         is ~11px/s of real progress; any moving kart clears it easily. */
+      if(raceTime>1.5 && dp<1.5){ k.stuckT++; } else { k.stuckT=0; }
       k.stuckMark=totalProg(k); k.stuckAcc=0;
       if(k.stuckT>=2){
-        k.x=k.lastSafe.x; k.y=k.lastSafe.y; k.angle=k.lastSafe.angle; k.lastIdx=k.lastSafe.idx;
-        k.speed=30; k.spinT=0; k.stuckT=0; k.stuckMark=totalProg(k);
+        var ra=trackAngle(k.lastSafe.idx);
+        k.x=k.lastSafe.x+Math.cos(ra+Math.PI/2)*(k.lane*0.5);
+        k.y=k.lastSafe.y+Math.sin(ra+Math.PI/2)*(k.lane*0.5);
+        k.angle=ra; k.lastIdx=k.lastSafe.idx;
+        k.speed=45; k.spinT=0; k.stuckT=0; k.stuckMark=totalProg(k);
       }
     }
   }
@@ -1093,6 +1102,21 @@ function aiInput(k,dt){
   var ang=trackAngle(ni);
   var off = Math.sin((raceTime*0.35)+k.aiSeed)*d.err*0.5 + k.wobble*d.err;
   var lat=off*0.4+k.lane;
+  /* BATCHC-2026-12-25 separation/anti-clump: shift the target lane away
+     from any kart crowding alongside/ahead, so rivals fan out and pass
+     instead of forming one slow pack. Clamped to stay on the track. */
+  var perpX=Math.cos(ang+Math.PI/2), perpY=Math.sin(ang+Math.PI/2), liftOff=false;
+  for(var oi=0;oi<karts.length;oi++){
+    var o=karts[oi]; if(o===k||o.finished) continue;
+    var odx=o.x-k.x, ody=o.y-k.y, od=Math.hypot(odx,ody);
+    if(od<72){
+      var oLat=odx*perpX+ody*perpY;
+      var oAhead=odx*Math.cos(k.angle)+ody*Math.sin(k.angle);
+      lat-=Math.sign(oLat||(k.i%2?1:-1))*20*(1-od/72);
+      if(oAhead>0&&oAhead<36&&Math.abs(oLat)<20&&k.turboT<=0) liftOff=true;
+    }
+  }
+  lat=Math.max(-42,Math.min(42,lat));
   var tx=target.x+Math.cos(ang+Math.PI/2)*lat, ty=target.y+Math.sin(ang+Math.PI/2)*lat;
   var want=Math.atan2(ty-k.y,tx-k.x);
   var diff=want-k.angle;
@@ -1101,6 +1125,14 @@ function aiInput(k,dt){
   var want2=Math.atan2(far.y-k.y,far.x-k.x);
   var diff2=want2-k.angle; while(diff2>Math.PI)diff2-=Math.PI*2; while(diff2<-Math.PI)diff2+=Math.PI*2;
   var input={up:true,down:false,left:diff<-0.06,right:diff>0.06};
+  if(liftOff) input.up=false; /* BATCHC: coast + lane-shift around the kart ahead, don't ram the pack */
+  /* BATCHC reverse recovery: facing away from the racing line (spun or
+     pinned backwards) - brake, then reverse with flipped steering
+     instead of accelerating wrong-way into the wall/pack. */
+  if(Math.abs(diff)>2.3){
+    input.up=false; input.down=true;
+    if(k.speed<35){ input.left=diff>0; input.right=diff<0; }
+  }
   if(Math.abs(diff2)>0.85 && k.speed> d.aiTop*0.72){ input.up=false; }
   if(Math.abs(diff2)>1.25 && k.speed> d.aiTop*0.55){ input.up=false; input.down=true; }
   if(Math.abs(diff2)<0.25 && k.boost>60 && Math.random()<0.01) k.boosting=true;
@@ -1178,6 +1210,8 @@ function collide(){
       var bvx=Math.cos(b.angle)*b.speed, bvy=Math.sin(b.angle)*b.speed;
       var relN=(bvx-avx)*nx+(bvy-avy)*ny;
       if(relN<-20){ var avg=(a.speed+b.speed)/2; a.speed=avg*0.97; b.speed=avg*0.97; }
+      a.x=Math.max(18,Math.min(W-18,a.x)); a.y=Math.max(18,Math.min(H-18,a.y)); /* BATCHC clamp */
+      b.x=Math.max(18,Math.min(W-18,b.x)); b.y=Math.max(18,Math.min(H-18,b.y));
     }
   }
 }
