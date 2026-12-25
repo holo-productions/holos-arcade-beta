@@ -81,6 +81,40 @@
     return null;
   }
 
+
+  /* LEARNING-RESTRICT-2026-12-25 (Holo 2026-12-25): one tester invite
+     does not get the Learning/educational games, direct links included.
+     Keyed to the invite code on the session/account record. Silent:
+     a blocked direct link just lands back on the hub, no message.
+     Client-side like the rest of this guard (see header limits). */
+  var LEARNING_SLUGS = { 'abc-fun':1,'counting-stars':1,'colours-and-shapes':1,'math-mountain-2':1,'world-explorer-2':1,'science-facts-quiz':1,'geometry-lab-2':1,'math-quiz':1,'fraction-frenzy':1,'flags-quiz':1,'algebra-quest-2':1,'physics-playground-2':1,'chemistry-lab':1,'biology-explorer-2':1,'history-quest':1,'vocab-exam-prep-2':1,'typing-adventure':1 };
+  function learningRestricted(session) {
+    try {
+      var code = String((session && session.inviteCode) || '').trim().toUpperCase();
+      if (!code && session && session.email) {
+        var all = JSON.parse(localStorage.getItem('holos-arcade-accounts') || '{}');
+        var em = String(session.email).trim().toLowerCase();
+        for (var k in all) {
+          if (all[k] && String(all[k].email || '').trim().toLowerCase() === em) {
+            code = String(all[k].inviteCode || '').trim().toUpperCase(); break;
+          }
+        }
+      }
+      return !!code && code === atob('V0lOTklF');
+    } catch (e) { return false; }
+  }
+  try {
+    var __slug = String(window.location.pathname || '').replace(/^\/+|\/+$/g, '').split('/')[0] || '';
+    if (LEARNING_SLUGS[__slug] && learningRestricted(testerSession())) {
+      var __HUB = 'https://beta.holosarcade.ca/games-hub/';
+      try {
+        if (window.top && window.top !== window) { window.top.location.replace(__HUB); return; }
+      } catch (e) {}
+      window.location.replace(__HUB);
+      return;
+    }
+  } catch (e) {}
+
   if (testerSession() || firebaseSession()) {
     injectNav();
     return;
