@@ -9920,7 +9920,52 @@ setTimeout(function(){
      reads 200 for them (216 cards \u2212 15 hidden \u2212 1 owner-only); the owner
      sees 201 with the card. syncOwnerDashAccess re-runs the library refresh when
      the owner state changes, so the card appears/disappears on sign-in/out. */
+  /* LEARNING-RESTRICT-2026-12-25 (Holo 2026-12-25): one tester
+     invite is not shown the Learning/educational games. Keyed to the
+     invite code on the account (hash only in source), so it applies
+     from registration onward and to no one else. Routed through
+     isHiddenGame (library/search/filters/Shuffle/Trending/Recents/
+     Favourites/count) + the Learning pill/section + an openGame
+     backstop for deep links. Direct game URLs are stopped in
+     shared/gate-guard.js. No message is shown to the tester. */
+  window.HOLO_LEARNING_SLUGS = { 'abc-fun':1,'counting-stars':1,'colours-and-shapes':1,'math-mountain-2':1,'world-explorer-2':1,'science-facts-quiz':1,'geometry-lab-2':1,'math-quiz':1,'fraction-frenzy':1,'flags-quiz':1,'algebra-quest-2':1,'physics-playground-2':1,'chemistry-lab':1,'biology-explorer-2':1,'history-quest':1,'vocab-exam-prep-2':1,'typing-adventure':1 };
+  window.holoLearningRestricted = function(){
+    try {
+      var sess = null;
+      try { sess = JSON.parse(localStorage.getItem('holos-arcade-tester-login') || 'null'); } catch(e0){}
+      if(!sess || !sess.name){ try { sess = JSON.parse(sessionStorage.getItem('holos-arcade-tester-login') || 'null'); } catch(e1){} }
+      if(!sess || !sess.name) return false;
+      var code = String(sess.inviteCode || '').trim().toUpperCase();
+      if(!code){
+        /* Session saved before inviteCode rode along: fall back to the
+           local account record for this email. */
+        try {
+          var all = JSON.parse(localStorage.getItem('holos-arcade-accounts') || '{}');
+          var em = String(sess.email || '').trim().toLowerCase();
+          for(var k in all){ if(all[k] && em && String(all[k].email || '').trim().toLowerCase() === em){ code = String(all[k].inviteCode || '').trim().toUpperCase(); break; } }
+        } catch(e2){}
+      }
+      if(!code || typeof sha256HexSync !== 'function') return false;
+      return sha256HexSync(code) === '95c1ee2c053e1ec411d4413507409afcdf331eb33af9c73a68a819addc825d57';
+    } catch(e){ return false; }
+  };
+  window.holoApplyLearningRestriction = function(){
+    try {
+      if(!window.holoLearningRestricted()) return false;
+      document.body.classList.add('learning-restricted');
+      if(!document.getElementById('learning-restrict-css')){
+        var st = document.createElement('style');
+        st.id = 'learning-restrict-css';
+        st.textContent = 'body.learning-restricted #learning{display:none!important}'
+          + 'body.learning-restricted .pill[data-filter="learning"]{display:none!important}';
+        (document.head || document.documentElement).appendChild(st);
+      }
+      if(typeof window.holoRefreshLibrary === 'function') window.holoRefreshLibrary();
+      return true;
+    } catch(e){ return false; }
+  };
   window.isHiddenGame = function(slug){
+    if(slug && window.HOLO_LEARNING_SLUGS[slug] && window.holoLearningRestricted()) return true; /* LEARNING-RESTRICT-2026-12-25 */
     if(slug === 'marble-run-3d'){ try { return !document.body.classList.contains('owner-signed-in'); } catch(e){ return true; } }
     return !!slug && !!window.HIDDEN_GAMES[slug];
   };
@@ -10422,6 +10467,8 @@ setTimeout(function(){
        hidden for testers anyway (isHiddenGame + the CSS hard gate); this is the
        backstop for a typed #game/marble-run-3d link. */
     if(name === 'marble-run-3d' && !document.body.classList.contains('owner-signed-in')){ window.__holoHubStart = false; return; }
+    /* LEARNING-RESTRICT-2026-12-25: deep-link backstop, silent. */
+    if(window.HOLO_LEARNING_SLUGS && window.HOLO_LEARNING_SLUGS[name] && window.holoLearningRestricted && window.holoLearningRestricted()){ window.__holoHubStart = false; return; }
     /* ADVENT-HARD-GATE-2026-12-02: the Advent doors are date-gated, but the games
        themselves were not — a tester could open a future Advent game via its card,
        search, Shuffle, Game of the Day, or a #game/<slug> deep link. Hard-gate the
@@ -18693,7 +18740,8 @@ function finishSignIn(rec, rememberMe){
     }
   } catch(__e){}
   rememberLastEmail(rec.email);
-  var session = saveTesterSession({ name:rec.name, code:rec.code, role:rec.role || '', comp:!!rec.comp, termsAcceptedAt:rec.termsAcceptedAt, signedInAt:new Date().toISOString(), email:rec.email || '', uid:rec.uid || '' }, !!rememberMe);
+  var session = saveTesterSession({ name:rec.name, code:rec.code, inviteCode:normalizeInviteCode(rec.inviteCode || ''), role:rec.role || '', comp:!!rec.comp, termsAcceptedAt:rec.termsAcceptedAt, signedInAt:new Date().toISOString(), email:rec.email || '', uid:rec.uid || '' }, !!rememberMe);
+  try { if(window.holoApplyLearningRestriction) setTimeout(window.holoApplyLearningRestriction, 0); } catch(e){} /* LEARNING-RESTRICT-2026-12-25 */
   return { ok:true, tester:session };
 }
 /* REMEMBER-EMAIL-2026-11-22 (Holo 2026-11-22 19:48): keep ONLY
@@ -18785,7 +18833,7 @@ function signInAccount(email, password, termsAccepted, rememberMe){
            lookup could not run (network hiccup) — fail open so a
            glitch never locks a verified tester out. */
         var gated = (res.emailVerified === false) || !!res.needsReverify;
-        return cacheLocalAccount(displayName, email, password, res.uid, local && local.acct, '', res.role || '').then(function(rec){
+        return cacheLocalAccount(displayName, email, password, res.uid, local && local.acct, res.inviteCode || '', res.role || '') /* LEARNING-RESTRICT-2026-12-25: keep the cloud invite code on a fresh device */.then(function(rec){
           if(gated){
             try { setLocalNeedsReverify(email, true); rec.needsReverify = true; } catch(e){}
             return { ok:false, verifyGate:true, needsReverify:!!res.needsReverify, email:email, rec:rec, rememberMe:!!rememberMe, error:'Verify your email to get back in, agent.' };
@@ -44508,4 +44556,29 @@ html.december #adventPanel .advent-head h3{font-family:'Mountains of Christmas',
 })();
 </script>
 
+<script>
+/* LEARNING-RESTRICT-2026-12-25: apply on load; if the saved session
+   predates inviteCode-in-session and no local account record carries
+   it, read it once from the account's own cloud record, store it on
+   the session, and re-apply. Silent either way. */
+(function(){
+  try { if(window.holoApplyLearningRestriction && window.holoApplyLearningRestriction()) return; } catch(e){}
+  try {
+    var sess = null, store = null;
+    try { sess = JSON.parse(localStorage.getItem('holos-arcade-tester-login') || 'null'); if(sess && sess.name) store = localStorage; } catch(e0){}
+    if(!sess || !sess.name){ try { sess = JSON.parse(sessionStorage.getItem('holos-arcade-tester-login') || 'null'); if(sess && sess.name) store = sessionStorage; } catch(e1){} }
+    if(!sess || !sess.uid || sess.inviteCode) return;
+    var auth = JSON.parse(localStorage.getItem('holos-firebase-auth') || 'null');
+    if(!auth || !auth.idToken || String(auth.uid || '') !== String(sess.uid)) return;
+    fetch('https://holos-arcade-default-rtdb.firebaseio.com/users/' + encodeURIComponent(sess.uid) + '/inviteCode.json?auth=' + encodeURIComponent(auth.idToken))
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(code){
+        if(!code) return;
+        sess.inviteCode = String(code).trim().toUpperCase().slice(0, 40);
+        try { store.setItem('holos-arcade-tester-login', JSON.stringify(sess)); } catch(e2){}
+        try { if(window.holoApplyLearningRestriction) window.holoApplyLearningRestriction(); } catch(e3){}
+      }).catch(function(){});
+  } catch(e){}
+})();
+</script>
 </html>
