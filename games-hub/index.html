@@ -23504,7 +23504,7 @@ function renderTesterAuth(){
     document.addEventListener('visibilitychange', function(){ if(document.hidden){ try { pushNow({ force:true, keepalive:true }); } catch(e){} } });
     window.addEventListener('pagehide', function(){ try { pushNow({ force:true, keepalive:true }); } catch(e){} });
   } catch(e){}
-  try { setInterval(function(){ if(!document.hidden && signedIn()) pushNow(); }, 300000); } catch(e){} /* FIREBASE-POLL-FIX-2026-12-25 */
+  /* NO-IDLE-POLL-2026-12-26: no timed cloudSaves sync (pushNow GETs the cloud copy every call). pushSoon() on local save + sign-in/online/hide/pagehide pushes cover it. */
   renderShelf();
   try { pushNow({ force:true }); } catch(e){}
 })();
@@ -30449,7 +30449,7 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
   function tick(){ if(!document.hidden && signedIn()) refresh(); } /* FIREBASE-POLL-FIX-2026-12-25 */
   buildUI();
   try { new MutationObserver(function(){ var v = document.body.getAttribute('data-view'); if(v === 'inbox') refresh(); else if(readingId) closeMessage(false); }).observe(document.body, { attributes:true, attributeFilter:['data-view'] }); } catch(e){}
-  setInterval(tick, 120000); /* FIREBASE-POLL-FIX-2026-12-25 */
+  /* NO-IDLE-POLL-2026-12-26: no idle inbox poll. Refresh on inbox open, tab return, boot. */
   setTimeout(tick, 2500);
   window.holoInbox = { refresh:refresh, markRead:markRead, markAllRead:markAllRead, archiveItem:archiveItem, openMessage:openMessage, openRoom:openRoomDirect, closeMessage:closeMessage, section:function(){ return section; }, setSection:setSection, filter:inboxFilter, sendNotice:sendNotice, notifySelf:notifySelf, thankTester:thankTester, thankTesterMany:thankTesterMany, pluralThanksBody:thanksPluralBody, thankYouWording:THANK_YOU_WORDING, unreadCount:unreadCount, items:function(){ return items.slice(); } };
 })();
@@ -31087,7 +31087,7 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
   }
   buildUI();
   try { new MutationObserver(function(){ var v = document.body.getAttribute('data-view'); if(v === 'friends' || v === 'inbox'){ buildUI(); refresh(); } }).observe(document.body, { attributes:true, attributeFilter:['data-view'] }); } catch(e){}
-  setInterval(function(){ if(!document.hidden && myUid()) refresh(); }, 120000); /* FIREBASE-POLL-FIX-2026-12-25 */
+  /* NO-IDLE-POLL-2026-12-26: no idle friends poll. Refresh on Friends/Inbox open, boot. */
   setTimeout(function(){ buildUI(); refresh(); }, 2500);
   setTimeout(function(){ try { refreshOwnGreeting(); } catch(e){} }, 1200); /* CODE-NAME-LIVE-RESOLVE-2026-11-25: greeting patch (see above) */
   window.holoFriends = { refresh:refresh, syncFriendNames:syncFriendNames, resolveLiveName:resolveLiveName, resolveLiveNameForCode:resolveLiveNameForCode, refreshLiveNames:refreshLiveNames, myName:myName, sendRequest:sendRequest, acceptRequest:acceptRequest, declineRequest:declineRequest, cancelRequest:cancelRequest, removeCloudFriend:removeCloudFriend, searchCloud:searchCloud, incoming:function(){ return incoming; }, cloudFriends:function(){ return cloudFriends; }, outgoing:function(){ return outgoing; } };
@@ -32460,7 +32460,7 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
     loadMessages();
     markRead();
     if(pollTimer) clearInterval(pollTimer);
-    pollTimer = setInterval(function(){ if(!document.hidden && openTid) loadMessages(); }, 8000); /* FIREBASE-POLL-FIX-2026-12-25 */
+    pollTimer = setInterval(function(){ if(!document.hidden && openTid && (!window.holoActivityFresh || window.holoActivityFresh())) loadMessages(); }, 8000); /* NO-IDLE-POLL-2026-12-26 */ /* FIREBASE-POLL-FIX-2026-12-25 */
     try { th.scrollIntoView(); } catch(e){}
   }
   function closeThread(){
@@ -32712,7 +32712,7 @@ body[data-view="inbox"] .view-main,body[data-view="inbox"] .view-library,body[da
     }).observe(document.body, { attributes:true, attributeFilter:['data-view'] });
   } catch(e){}
   document.addEventListener('keydown', function(ev){ if(ev.key === 'Escape' && openTid) closeThread(); });
-  setInterval(function(){ ensureBadge(); if(!document.hidden && myUid()) refresh(); }, 120000); /* FIREBASE-POLL-FIX-2026-12-25 */
+  setInterval(function(){ ensureBadge(); }, 120000); /* NO-IDLE-POLL-2026-12-26: badge DOM only, zero fetch; DM refresh on inbox open / tab return / boot */
   setInterval(function(){ injectMessageButtons(); }, 5000);
   setTimeout(function(){ buildUI(); refresh(); injectMessageButtons(); }, 2500);
   function sendDuelInvite(){
@@ -35349,12 +35349,13 @@ body.duel-music-on #rcBubble{bottom:64px}
   /* FIREBASE-POLL-FIX-2026-12-25 (Holo: fast only in live games, idle slow,
      hidden pause): 20s tick, but idle hub fetches matches every 60s;
      an open match, a game view, or Rooms keeps the fast 20s turn poll. */
-  var _lmTick = 0;
-  setInterval(function(){
+  setInterval(function(){ /* NO-IDLE-POLL-2026-12-26: idle hub = zero match polling; button/tab-return triggers refresh instead */
     if(document.hidden || !myUid()) return;
-    _lmTick++;
-    var live = !!openMid || (location.hash || '').indexOf('#game/') === 0 || document.body.getAttribute('data-view') === 'rooms';
-    if(live || _lmTick % 3 === 0) loadMatches();
+    var inGame = (location.hash || '').indexOf('#game/') === 0;
+    var live = !!openMid || inGame || document.body.getAttribute('data-view') === 'rooms';
+    if(!live) return;
+    if(!inGame && window.holoActivityFresh && !window.holoActivityFresh()) return; /* untouched 10 min: pause until a tap */
+    loadMatches();
   }, 20000);
   document.addEventListener('visibilitychange', function(){
     if(document.hidden || !myUid()) return;
@@ -37323,11 +37324,12 @@ body.duel-music-on #rcBubble{bottom:64px}
      refresh now 60s; in Rooms view a local re-render every 20s keeps turn
      labels fresh from the fast live poll above. Hidden = paused. */
   var _rrTick = 0;
-  setInterval(function(){
+  setInterval(function(){ /* NO-IDLE-POLL-2026-12-26: Rooms fetch only while Rooms is open + active */
     if(document.hidden || !myUid()) return;
+    if(document.body.getAttribute('data-view') !== 'rooms') return;
     _rrTick++;
-    if(_rrTick % 3 === 0) refreshRooms();
-    else if(document.body.getAttribute('data-view') === 'rooms'){ renderRooms(); try { if(window.holoRoomChat) window.holoRoomChat.updateTurnIndicator(); } catch(e){} }
+    if(_rrTick % 3 === 0 && (!window.holoActivityFresh || window.holoActivityFresh())) refreshRooms();
+    else { renderRooms(); try { if(window.holoRoomChat) window.holoRoomChat.updateTurnIndicator(); } catch(e){} }
   }, 20000);
   setTimeout(function(){ renderRooms(); refreshRooms(); }, 2500);
 
@@ -38413,7 +38415,7 @@ body.rc-dock-on #notifyPopups{bottom:448px}
     markRead(mid);
     loadMessages(mid);
     if(b.pollTimer) clearInterval(b.pollTimer);
-    b.pollTimer = setInterval(function(){ if(!document.hidden && boxes[mid]) loadMessages(mid); }, 8000); /* FIREBASE-POLL-FIX-2026-12-25 */
+    b.pollTimer = setInterval(function(){ if(!document.hidden && boxes[mid] && (!window.holoActivityFresh || window.holoActivityFresh())) loadMessages(mid); }, 8000); /* NO-IDLE-POLL-2026-12-26 */ /* FIREBASE-POLL-FIX-2026-12-25 */
     syncBoxMenu(mid);
     syncBadges(); savePersist();
     /* Pool session fixes: no auto-focus on open (see above). */
@@ -38453,7 +38455,7 @@ body.rc-dock-on #notifyPopups{bottom:448px}
     markRead(mid);
     loadMessages(mid);
     if(b.pollTimer) clearInterval(b.pollTimer);
-    b.pollTimer = setInterval(function(){ if(!document.hidden && boxes[mid]) loadMessages(mid); }, 8000); /* FIREBASE-POLL-FIX-2026-12-25 */
+    b.pollTimer = setInterval(function(){ if(!document.hidden && boxes[mid] && (!window.holoActivityFresh || window.holoActivityFresh())) loadMessages(mid); }, 8000); /* NO-IDLE-POLL-2026-12-26 */ /* FIREBASE-POLL-FIX-2026-12-25 */
     syncBadges(); savePersist();
     try { if(window.holoSidePanels && typeof window.holoSidePanels.syncFab === 'function') window.holoSidePanels.syncFab(); } catch(e){} /* Pool session fixes: the bar is down now, so the floating Chat button shows again. */
     /* Pool session fixes: no auto-focus on restore (see openBox). */
@@ -38491,7 +38493,7 @@ body.rc-dock-on #notifyPopups{bottom:448px}
     markRead(mid);
     loadMessages(mid);
     if(sheetPollTimer) clearInterval(sheetPollTimer);
-    sheetPollTimer = setInterval(function(){ if(!document.hidden && sheetMid) loadMessages(sheetMid); }, 8000); /* FIREBASE-POLL-FIX-2026-12-25 */
+    sheetPollTimer = setInterval(function(){ if(!document.hidden && sheetMid && (!window.holoActivityFresh || window.holoActivityFresh())) loadMessages(sheetMid); }, 8000); /* NO-IDLE-POLL-2026-12-26 */ /* FIREBASE-POLL-FIX-2026-12-25 */
     renderSwitcher();
     syncBadges(); savePersist();
   }
@@ -38618,7 +38620,7 @@ body.rc-dock-on #notifyPopups{bottom:448px}
             refreshBoxHeader(o.mid);
             markRead(o.mid);
             loadMessages(o.mid);
-            b.pollTimer = setInterval(function(){ if(!document.hidden && boxes[o.mid]) loadMessages(o.mid); }, 8000); /* FIREBASE-POLL-FIX-2026-12-25 */
+            b.pollTimer = setInterval(function(){ if(!document.hidden && boxes[o.mid] && (!window.holoActivityFresh || window.holoActivityFresh())) loadMessages(o.mid); }, 8000); /* NO-IDLE-POLL-2026-12-26 */ /* FIREBASE-POLL-FIX-2026-12-25 */
           }
         }
       }
@@ -38641,12 +38643,10 @@ body.rc-dock-on #notifyPopups{bottom:448px}
   loadMuted();
   /* FIREBASE-POLL-FIX-2026-12-25: badge fetches 60s idle / 20s in Rooms,
      hidden paused; the turn indicator is local-only and stays 20s. */
-  var _cbTick = 0;
-  setInterval(function(){
+  setInterval(function(){ /* NO-IDLE-POLL-2026-12-26: badge fetch only in Rooms + active; indicator is local */
     if(document.hidden || !myUid()) return;
-    _cbTick++;
     updateTurnIndicator();
-    if(document.body.getAttribute('data-view') === 'rooms' || _cbTick % 3 === 0) refreshChatBadges();
+    if(document.body.getAttribute('data-view') === 'rooms' && (!window.holoActivityFresh || window.holoActivityFresh())) refreshChatBadges();
   }, 20000);
   setInterval(function(){ ensureIndicator(); }, 5000);
   setTimeout(function(){ buildUI(); refreshChatBadges(); updateTurnIndicator(); restorePersisted(); }, 2500);
@@ -44771,6 +44771,58 @@ html.december #adventPanel .advent-head h3{font-family:'Mountains of Christmas',
         try { if(window.holoApplyLearningRestriction) window.holoApplyLearningRestriction(); } catch(e3){}
       }).catch(function(){});
   } catch(e){}
+})();
+</script>
+
+<script>
+/* NO-IDLE-POLL-2026-12-26 (Holo: no pushing/polling when someone is not
+   active; trigger on buttons instead). Idle hub makes ZERO timed
+   Firebase fetches. Live contexts keep fast polling (open match, game
+   view, Rooms, open chat) but pause after 10 minutes with no tap/key/
+   typing; any interaction resumes. Game view is exempt from the
+   inactivity cutoff because taps inside the game frame never reach
+   this page. Outside live contexts, tapping any button/link triggers
+   one throttled refresh (matches + chat badges, max once per 45s);
+   Inbox/Friends/DMs refresh when their view opens and on tab return.
+   Trade-off: nav badges do not change while the hub sits untouched. */
+(function(){
+  var lastActive = Date.now(), lastTrigger = 0, pending = null;
+  var IDLE_MS = 10 * 60 * 1000, THROTTLE_MS = 45000;
+  window.holoActivityFresh = function(){ return Date.now() - lastActive < IDLE_MS; };
+  function mark(){ lastActive = Date.now(); }
+  function liveContext(){
+    return (location.hash || '').indexOf('#game/') === 0 ||
+      document.body.getAttribute('data-view') === 'rooms';
+  }
+  function trigger(){
+    pending = null;
+    if(document.hidden) return;
+    var now = Date.now();
+    if(now - lastTrigger < THROTTLE_MS) return;
+    lastTrigger = now;
+    try { if(window.holoTurn && window.holoTurn.refresh) window.holoTurn.refresh(); } catch(e){}
+    try { if(window.holoRoomChat && window.holoRoomChat.refreshChatBadges) window.holoRoomChat.refreshChatBadges(); } catch(e){}
+  }
+  document.addEventListener('pointerdown', mark, { capture:true, passive:true });
+  document.addEventListener('touchstart', mark, { capture:true, passive:true });
+  document.addEventListener('wheel', mark, { capture:true, passive:true });
+  document.addEventListener('keydown', mark, { capture:true });
+  document.addEventListener('input', mark, { capture:true, passive:true });
+  document.addEventListener('click', function(ev){
+    mark();
+    if(liveContext()) return; /* live polling already covers it */
+    var t = ev.target;
+    if(t && t.closest && t.closest('button, a, [role="button"], select, input[type="checkbox"], input[type="radio"]')){
+      if(!pending) pending = setTimeout(trigger, 600); /* let the tap's view switch land first */
+    }
+  }, { capture:true, passive:true });
+  document.addEventListener('visibilitychange', function(){
+    if(document.hidden) return;
+    mark(); lastTrigger = Date.now(); /* matches/badges already refresh on return */
+    try { if(window.holoInbox && window.holoInbox.refresh) window.holoInbox.refresh(); } catch(e){}
+    try { if(window.holoDMs && window.holoDMs.refresh) window.holoDMs.refresh(); } catch(e){}
+  });
+  window.holoRefreshNow = function(){ mark(); lastTrigger = 0; trigger(); };
 })();
 </script>
 </html>
