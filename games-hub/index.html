@@ -44229,6 +44229,125 @@ html.december #adventPanel .advent-head h3{font-family:'Mountains of Christmas',
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',wire);else wire();
 })();
 </script>
+<!-- PLAYER-FIRST-SUBNAV-2026-12-27 (Holo go live Dec 27: A Player-First)
+     Continue / Featured / New / Solo / 2 Players / Learning / Kids / All.
+     Two even rows of four under the banner (home) and above the library
+     controls. Tabs drive the EXISTING filter pills/sorts; Featured, Solo
+     and Kids narrow the All list further (hide-only, never un-hide a card
+     the age/hidden rules removed). Featured = first 12 unique library cards in hub order
+     (curated top shelf; Christmas games are home tiles, not library cards). Continue hides when there is no recent-play
+     history (Featured then spans two cells so rows stay even).
+     Adults Only stays out of this row; Your Turn stays a badge/strip. -->
+<style>
+.pf-subnav{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:14px 0 4px}
+.pf-subnav button{min-height:48px;border-radius:14px;border:1.5px solid #3b2a7a;background:rgba(10,6,32,.55);color:var(--ink,#fff);font-family:inherit;font-weight:800;font-size:14px;cursor:pointer;padding:8px 4px}
+.pf-subnav button:hover{border-color:var(--pink,#ff5ac8)}
+.pf-subnav button.pf-active{background:#ffd166;color:#241043;border-color:#ffd166}
+.pf-subnav.pf-nocontinue button[data-pf="featured"]{grid-column:span 2}
+@media (max-width:480px){.pf-subnav button{font-size:13px;min-height:46px}}
+</style>
+<script>
+(function(){
+  var TABS=[['continue','Continue'],['featured','Featured'],['new','New'],['solo','Solo'],
+            ['two','2 Players'],['learning','Learning'],['kids','Kids'],['all','All']];
+  var FEATURED={}; /* captured at init: first 12 unique library cards in hub order (curated top shelf) */
+  var bars=[];
+  function slugOf(c){var b=c.querySelector('[data-game]');return b?(b.getAttribute('data-game')||''):'';}
+  function hasRecents(){
+    var shelf=document.getElementById('recentShelf');
+    if(shelf && !shelf.hidden) return true;
+    try{
+      for(var i=0;i<localStorage.length;i++){
+        var k=localStorage.key(i);
+        if(k && k.indexOf('recent-plays')!==-1){
+          var v=JSON.parse(localStorage.getItem(k));
+          if(Array.isArray(v) && v.length) return true;
+        }
+      }
+    }catch(e){}
+    return false;
+  }
+  function setActive(tab){
+    bars.forEach(function(bar){
+      bar.querySelectorAll('button').forEach(function(b){
+        b.classList.toggle('pf-active', b.getAttribute('data-pf')===tab);
+      });
+    });
+  }
+  function clickPill(sel){var p=document.querySelector(sel); if(p) p.click();}
+  function narrow(tab){
+    var visible=0;
+    document.querySelectorAll('.game-card').forEach(function(c){
+      if(c.style.display==='none') return;
+      var cat=(c.getAttribute('data-cat')||'').split(/\s+/);
+      var keep=true;
+      if(tab==='featured') keep=!!FEATURED[slugOf(c)];
+      else if(tab==='solo') keep=cat.indexOf('multiplayer')===-1 && cat.indexOf('party19')===-1;
+      else if(tab==='kids') keep=c.classList.contains('learn-kids');
+      if(keep) visible++; else c.style.display='none';
+    });
+    document.querySelectorAll('main .section').forEach(function(sec){
+      var any=false;
+      sec.querySelectorAll('.game-card').forEach(function(c){if(c.style.display!=='none')any=true;});
+      if(!any) sec.style.display='none';
+    });
+    var empty=document.getElementById('empty');
+    if(empty && !visible){empty.textContent='Nothing here yet — try All games.';empty.style.display='block';}
+    var lc=document.getElementById('libCount');
+    if(lc) lc.textContent='Showing '+visible+(visible===1?' game':' games');
+  }
+  function activate(tab){
+    setActive(tab);
+    if(window.holoShowView) window.holoShowView('library',{keepScroll:true});
+    var search=document.getElementById('search'); if(search) search.value='';
+    if(tab==='continue') clickPill('.pill[data-filter="recent"]');
+    else if(tab==='learning') clickPill('.pill[data-filter="learning"]');
+    else if(tab==='two') clickPill('.pill[data-filter="multiplayer"]');
+    else if(tab==='new'){ clickPill('.pill[data-filter="all"]'); clickPill('.pill[data-sort="newest"]'); }
+    else { clickPill('.pill[data-filter="all"]'); clickPill('.pill[data-sort="az"]');
+           if(tab!=='all') narrow(tab); }
+    var t=document.getElementById('all-games');
+    if(t) setTimeout(function(){try{t.scrollIntoView({behavior:'smooth',block:'start'});}catch(e){}},40);
+  }
+  function makeBar(){
+    var nav=document.createElement('nav');
+    nav.className='pf-subnav'; nav.setAttribute('aria-label','Browse games');
+    TABS.forEach(function(t){
+      var b=document.createElement('button');
+      b.type='button'; b.setAttribute('data-pf',t[0]); b.textContent=t[1];
+      b.addEventListener('click',function(){activate(t[0]);});
+      nav.appendChild(b);
+    });
+    bars.push(nav); return nav;
+  }
+  function refreshContinue(){
+    var show=hasRecents();
+    bars.forEach(function(bar){
+      bar.classList.toggle('pf-nocontinue',!show);
+      var b=bar.querySelector('button[data-pf="continue"]');
+      if(b) b.style.display=show?'':'none';
+    });
+    return show;
+  }
+  function init(){
+    if(document.querySelector('.pf-subnav')) return;
+    var seen={}, n=0;
+    document.querySelectorAll('.game-card').forEach(function(c){
+      var sg=slugOf(c); if(!sg||seen[sg]||n>=12) return; seen[sg]=1; FEATURED[sg]=1; n++;
+    });
+    var banner=document.getElementById('nyCountdown');
+    if(banner && banner.parentNode) banner.parentNode.insertBefore(makeBar(), banner.nextSibling);
+    var controls=document.getElementById('all-games');
+    if(controls && controls.parentNode) controls.parentNode.insertBefore(makeBar(), controls);
+    var show=refreshContinue();
+    setActive(show?'continue':'featured');
+    var tries=0;
+    var iv=setInterval(function(){ tries++; if(refreshContinue()||tries>20) clearInterval(iv); },1500);
+  }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',init);
+  else init();
+})();
+</script>
 </body>
 <!-- HUB-CHRISTMAS-DEC1-2026-11-30: snowfall + lights + interactive tree (Dec 1 picks only). -->
 <canvas id="xmasSnow" aria-hidden="true"></canvas>
