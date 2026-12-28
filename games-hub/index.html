@@ -35362,12 +35362,23 @@ body.duel-music-on #rcBubble{bottom:64px}
   /* FIREBASE-POLL-FIX-2026-12-25 (Holo: fast only in live games, idle slow,
      hidden pause): 20s tick, but idle hub fetches matches every 60s;
      an open match, a game view, or Rooms keeps the fast 20s turn poll. */
+  /* TRIGGER-PUSH-2026-12-28 (Holo: no games active/updated = no pushing
+     or usage; a made turn pushes that turn only): live poll backs off
+     20s -> 60s after 3 ticks with no turn change; any tap, tab return,
+     or real move resets to fast. Idle hub stays zero timed fetches. */
+  var _tpSig = '', _tpSame = 0, _tpTick = 0;
+  document.addEventListener('click', function(){ _tpSame = 0; _tpTick = 0; }, true);
   setInterval(function(){ /* NO-IDLE-POLL-2026-12-26: idle hub = zero match polling; button/tab-return triggers refresh instead */
     if(document.hidden || !myUid()) return;
     var inGame = (location.hash || '').indexOf('#game/') === 0;
     var live = !!openMid || inGame || document.body.getAttribute('data-view') === 'rooms';
     if(!live) return;
     if(!inGame && window.holoActivityFresh && !window.holoActivityFresh()) return; /* untouched 10 min: pause until a tap */
+    var sig = '';
+    try { sig = myTurnCount() + ':' + Object.keys(matches || {}).length + ':' + JSON.stringify((openMid && matches[openMid]) || '').length; } catch(e){}
+    if(sig === _tpSig) _tpSame++; else { _tpSig = sig; _tpSame = 0; _tpTick = 0; }
+    _tpTick++;
+    if(_tpSame >= 3 && (_tpTick % 3) !== 0) return; /* no turn change: 60s */
     loadMatches();
   }, 20000);
   document.addEventListener('visibilitychange', function(){
